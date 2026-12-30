@@ -1,0 +1,89 @@
+//! Vérifications sur le vrai matériel : "--test fichier" et "--essai fichier limite secondes".
+use crate::{cpu, engine::Engine, extras, gpu};
+use std::{fs::File, io::Write, thread, time::{Duration, Instant}};
+
+/// Débit de calcul sur 8 threads : prouve l'effet réel du bridage.
+fn bench() -> f64 {
+    let work = || {
+        let (start, mut n, mut x) = (Instant::now(), 0u32, 1.0f64);
+        while start.elapsed() < Duration::from_millis(2500) {
+            for i in 0..100_000 {
+                x = std::hint::black_box((x + i as f64).sqrt());
+            }
+            n += 1;
+        }
+        n
+    };
+    let threads: Vec<_> = (0..8).map(|_| thread::spawn(work)).collect();
+    threads.into_iter().map(|t| t.join().unwrap() as f64).sum()
+}
+
+pub fn self_test(path: &str, read_only: bool) -> std::io::Result<i32> {
+    let mut f = File::create(path)?;
+    let mut fails = 0;
+    let mut check = |ok: bool, name: &str, value: String| {
+        fails += !ok as i32;
+        writeln!(f, "{} {name} : {value}", if ok { "OK   " } else { "ECHEC" })
+    };
+    let t = cpu::Sensor::new().read();
+    check(t.is_some(), "capteur CPU", format!("{t:.1?}"))?;
+    let t = gpu::Sensor::new().read();
+    check(t.is_some(), "capteur GPU", format!("{t:.1?}"))?;
+    let t = extras::Ssd::new().read();
+    check(t.is_some(), "capteur SSD", format!("{t:?}"))?;
+    let mut power = extras::CpuPower::new();
+    power.read();
+    thread::sleep(Duration::from_secs(2));
+    let idle = power.read();
+    bench();
+    let load = power.read();
+    check(idle.is_some() && load > idle, "watts CPU, repos puis charge", format!("{idle:.1?} {load:.1?}"))?;
+    let m = extras::memory();
+    check(m.is_some(), "RAM utilisée et totale", format!("{m:.1?}"))?;
+    let b = extras::Battery::new();
+    let text = b.describe();
+    check(text.is_some(), "batterie", format!("{b:?} {text:?}"))?;
+    if read_only {
+        writeln!(f, "lecture seule, échecs : {fails}")?;
+        return Ok(fails);
+    }
+
+    let state = || cpu::active().and_then(|s| cpu::read(&s));
+    let before = state();
+    let mut c = cpu::Limiter::load();
+    let mut speed = |percent| {
+        let r = c.apply(percent);
+        thread::sleep(Duration::from_secs(1));
+        (r, bench())
+    };
+    let ((r1, full), (r2, half)) = (speed(99), speed(50));
+    c.restore();
+    check(r1.is_ok() && r2.is_ok() && half < full * 0.7, "CPU bridé à 50 %, débit réel", format!("{:.0} %", 100.0 * half / full))?;
+    let after = state();
+    check(before.is_ok() && before == after, "CPU restauré", format!("{after:?}"))?;
+
+    let max = gpu::max_clock();
+    let mut g = gpu::Limiter::new();
+    let r = g.apply(1200, max);
+    g.restore();
+    check(r.is_ok(), "commande GPU", format!("{r:?}, fréquence max {max} MHz"))?;
+    writeln!(f, "{}", if fails == 0 { "TOUT EST BON" } else { "ECHECS" })?;
+    Ok(fails)
+}
+
+pub fn trial(path: &str, limit: f64, seconds: u32) -> std::io::Result<i32> {
+    let mut f = File::create(path)?;
+    let mut e = Engine::new(limit, false);
+    let show = |t: Option<f64>| t.map_or("--".into(), |t| format!("{t:.0}"));
+    for i in 0..seconds {
+        e.tick();
+        let line = writeln!(f, "{i}s CPU {} °C / {} %   GPU {} °C / plafond {} MHz {}",
+            show(e.cpu_temp), e.cpu.level, show(e.gpu_temp), e.gpu.level, e.error);
+        if line.is_err() {
+            break; // toujours passer par stop()
+        }
+        thread::sleep(Duration::from_secs(1));
+    }
+    e.stop();
+    Ok(0)
+}
