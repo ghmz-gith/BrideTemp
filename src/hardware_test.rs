@@ -23,14 +23,14 @@ pub fn self_test(path: &str, read_only: bool) -> std::io::Result<i32> {
     let mut fails = 0;
     let mut check = |ok: bool, name: &str, value: String| {
         fails += !ok as i32;
-        writeln!(f, "{} {name} : {value}", if ok { "OK   " } else { "ECHEC" })
+        writeln!(f, "{} {name} : {value}", if ok { "OK   " } else { "FAIL" })
     };
     let t = cpu::Sensor::new().read();
-    check(t.is_some(), "capteur CPU", format!("{t:.1?}"))?;
+    check(t.is_some(), "CPU sensor", format!("{t:.1?}"))?;
     let t = gpu::Sensor::new().read();
-    check(t.is_some(), "capteur GPU", format!("{t:.1?}"))?;
+    check(t.is_some(), "GPU sensor", format!("{t:.1?}"))?;
     let t = extras::Ssd::new().read();
-    check(t.is_some(), "capteur SSD", format!("{t:?}"))?;
+    check(t.is_some(), "SSD sensor", format!("{t:?}"))?;
     let mut power = extras::CpuPower::new();
     power.read();
     thread::sleep(Duration::from_secs(2));
@@ -39,12 +39,12 @@ pub fn self_test(path: &str, read_only: bool) -> std::io::Result<i32> {
     let load = power.read();
     check(idle.is_some() && load > idle, "watts CPU, repos puis charge", format!("{idle:.1?} {load:.1?}"))?;
     let m = extras::memory();
-    check(m.is_some(), "RAM utilisée et totale", format!("{m:.1?}"))?;
+    check(m.is_some(), "RAM used and total", format!("{m:.1?}"))?;
     let b = extras::Battery::new();
     let text = b.describe();
-    check(text.is_some(), "batterie", format!("{b:?} {text:?}"))?;
+    check(text.is_some(), "battery", format!("{b:?} {text:?}"))?;
     if read_only {
-        writeln!(f, "lecture seule, échecs : {fails}")?;
+        writeln!(f, "read-only, failures : {fails}")?;
         return Ok(fails);
     }
 
@@ -59,10 +59,10 @@ pub fn self_test(path: &str, read_only: bool) -> std::io::Result<i32> {
     };
     let ((r1, full), (r2, half), (r3, turbo)) = (speed(base), speed(base / 2), speed(cpu::turbo_clock(base)));
     c.restore();
-    check(r1.is_ok() && r2.is_ok() && half < full * 0.7, "CPU bridé à la moitié, débit réel", format!("{:.0} %", 100.0 * half / full))?;
-    check(r3.is_ok() && turbo > full * 1.1, "turbo rendu, débit réel", format!("{:.0} %", 100.0 * turbo / full))?;
+    check(r1.is_ok() && r2.is_ok() && half < full * 0.7, "CPU throttled to half, measured speed", format!("{:.0} %", 100.0 * half / full))?;
+    check(r3.is_ok() && turbo > full * 1.1, "turbo restored, measured speed", format!("{:.0} %", 100.0 * turbo / full))?;
     let after = state();
-    check(before.is_ok() && before == after, "CPU restauré", format!("{after:?}"))?;
+    check(before.is_ok() && before == after, "CPU restored", format!("{after:?}"))?;
 
     if let Some(max) = gpu::max_clock() {
         let mut g = gpu::Limiter::new();
@@ -72,15 +72,15 @@ pub fn self_test(path: &str, read_only: bool) -> std::io::Result<i32> {
             thread::sleep(Duration::from_secs(1));
         }
         g.restore();
-        check(r.is_ok(), "commande GPU", format!("{r:?}, fréquence max {max} MHz"))?;
+        check(r.is_ok(), "GPU command", format!("{r:?}, max clock {max} MHz"))?;
     }
-    writeln!(f, "{}", if fails == 0 { "TOUT EST BON" } else { "ECHECS" })?;
+    writeln!(f, "{}", if fails == 0 { "ALL GOOD" } else { "FAILURES" })?;
     Ok(fails)
 }
 
 pub fn trial(path: &str, limit: f64, seconds: u32) -> std::io::Result<i32> {
     let mut f = File::create(path)?;
-    let mut e = Engine::new(Config { limit, ..Config::default() }, false);
+    let mut e = Engine::new(Config { cpu_limit: limit, gpu_limit: limit, ..Config::default() }, false);
     let show = |t: Option<f64>| t.map_or("--".into(), |t| format!("{t:.0}"));
     for i in 0..seconds {
         e.tick();

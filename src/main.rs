@@ -40,14 +40,14 @@ fn run(args: &[&str]) -> i32 {
     };
     if already {
         if !ui::show_existing() {
-            ui::message(null_mut(), "BrideTemp est déjà lancé (icône près de l'horloge).");
+            ui::message(null_mut(), "BrideTemp is already running (icon near the clock).");
         }
         return 1;
     }
     match args {
         ["--test", file] => hardware_test::self_test(file, false).unwrap_or(1),
         ["--essai", file, limit, seconds] => match (limit.parse::<f64>(), seconds.parse()) {
-            (Ok(l), Ok(s)) => hardware_test::trial(file, l.min(config::load().limit), s).unwrap_or(1),
+            (Ok(l), Ok(s)) => hardware_test::trial(file, l.min(config::load().cpu_limit), s).unwrap_or(1),
             _ => 1,
         },
         _ => ui::run(args.first() == Some(&"--reduit"), false),

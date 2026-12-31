@@ -39,7 +39,7 @@ impl Engine {
         let turbo = cpu::turbo_clock(base);
         let gpu_max = gpu::max_clock();
         let max = gpu_max.unwrap_or(2100);
-        let limit = config.limit;
+        let (cpu_limit, gpu_limit) = (config.cpu_limit, config.gpu_limit);
         let log = config.log.then(open_log).flatten();
         Self {
             detector: game::Detector::default(),
@@ -61,9 +61,9 @@ impl Engine {
             cpu_watts: None,
             memory: None,
             battery: None,
-            cpu: Regulator::new(base * 35 / 100, turbo, base * 60 / 100, limit),
+            cpu: Regulator::new(base * 35 / 100, turbo, base * 60 / 100, cpu_limit),
             // En charge, une carte descend rarement sous la moitié de sa fréquence maximale.
-            gpu: Regulator::new(max / 2, max, max * 57 / 100, limit),
+            gpu: Regulator::new(max / 2, max, max * 57 / 100, gpu_limit),
             cpu_temp: None,
             gpu_temp: None,
             cpu_peak: 0.0,
@@ -114,23 +114,23 @@ impl Engine {
 
         self.error.clear();
         if self.cpu_temp.is_none() {
-            self.error += "Capteur CPU illisible : bridage prudent. ";
+            self.error += "CPU sensor unreadable: prudent throttling. ";
         }
         if self.gpu_present && self.gpu_temp.is_none() {
-            self.error += "GPU NVIDIA illisible. ";
+            self.error += "NVIDIA GPU unreadable. ";
         }
         if self.read_only {
             return;
         }
         if let Err(rc) = self.cpu_limiter.apply(cpu_mhz) {
-            self.error += &format!("Bridage CPU : erreur {rc}. ");
+            self.error += &format!("CPU throttling error {rc}. ");
         }
         if !self.gpu_present {
             return;
         }
         match self.gpu_limiter.apply(gpu_mhz, self.gpu.max) {
-            Err(gpu::NEED_ADMIN) => self.error += "Bridage GPU : lancer en administrateur.",
-            Err(rc) => self.error += &format!("Bridage GPU : erreur {rc}."),
+            Err(gpu::NEED_ADMIN) => self.error += "GPU throttling: launch as administrator.",
+            Err(rc) => self.error += &format!("GPU throttling error {rc}."),
             Ok(()) => {}
         }
     }

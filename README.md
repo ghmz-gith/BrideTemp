@@ -9,13 +9,12 @@ BrideTemp is a small native Windows app written in Rust. It watches the CPU and 
 
 ![BrideTemp window](docs/screenshot.png)
 
-*The interface is in French for now.*
-
 ## What it does
 
-- **Smooth throttling.** It aims for 79 °C and adjusts the clocks in small steps, instead of jumping between full speed and minimum speed.
+- **Smooth throttling.** It aims for 3 °C below the limit (79 °C by default) and adjusts the clocks in small steps, instead of jumping between full speed and minimum speed.
 - **Automatic game mode.** When a full-screen app is in front, CPU turbo is allowed as long as the CPU is cool enough, and the clocks get a higher floor.
-- **The limit comes first.** At 82 °C it keeps lowering the clocks, even below the game floor. Turbo can still cause spikes of a second or two above the limit.
+- **The limit comes first.** At the limit (82 °C by default) it keeps lowering the clocks, even below the game floor. Turbo can still cause spikes of a second or two above the limit.
+- **Your limits.** Set one limit for everything, or one for the CPU and another for the GPU ([settings](#settings-optional)).
 - **It learns.** After a spike, it stays below the clock that caused it, and only tries again about 10 minutes later.
 - **Hands off your game.** It only reads the size, style and type of the front window. It never opens, reads or changes the game process.
 - **Small.** One file of about 0.4 MB. No installer, no driver, no network access.
@@ -58,11 +57,11 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 | Line | Meaning |
 |---|---|
-| **CPU** | Temperature, highest value since launch (*pic*), power in watts, and the clock allowed right now |
+| **CPU** | Temperature, highest value since launch (*peak*), power in watts, and the clock allowed right now |
 | **GPU** | Temperature, highest value, and the clock allowed right now |
 | **SSD** | Temperature and the maker's warning threshold. Watched only, never throttled |
-| **RAM / Batterie** | Memory used, battery charge and wear |
-| **Last line** | Green: all good. It says *Mode jeu actif* in game mode. Red: something to fix |
+| **RAM / Battery** | Memory used, battery charge and wear |
+| **Last line** | Green: all good. It says *Game mode active* in game mode. Red: something to fix |
 
 ### 4. Play
 
@@ -72,39 +71,44 @@ Closing the window only hides it next to the clock. Double-click the shield icon
 
 ### 5. Start it with Windows (optional)
 
-Tick **Démarrer avec Windows**. It then starts hidden, with no administrator prompt.
+Tick **Start with Windows**. It then starts hidden, with no administrator prompt.
 
 ### 6. Stop it
 
-Click **Arrêter le bridage** (stop throttling). Your original power settings and GPU clock are restored.
+Click **Stop throttling**. Your original power settings and GPU clock are restored.
 
 ## Settings (optional)
 
-Create `%LOCALAPPDATA%\BrideTemp\config.txt`, then restart BrideTemp:
+Create `%LOCALAPPDATA%\BrideTemp\config.txt`, then restart BrideTemp. For example, 85 °C for the CPU and 75 °C for the GPU:
 
 ```ini
-limit=82
+cpu_limit=85
+gpu_limit=75
 game_mode=on
 log=off
 ```
 
 | Name | Values | Default |
 |---|---|---|
-| `limit` | 65 to 95, in °C | `82` |
+| `limit` | 65 to 95, in °C, for both the CPU and the GPU | `82` |
+| `cpu_limit` | 65 to 95, in °C, for the CPU only | same as `limit` |
+| `gpu_limit` | 65 to 95, in °C, for the GPU only | same as `limit` |
 | `game_mode` | `on` or `off` | `on` |
 | `log` | `on` writes temperatures and clocks every second to `journal.csv`, in the same folder | `off` |
+
+These are upper limits: BrideTemp aims 3 °C below them. The window title shows the limits in use.
 
 ## Troubleshooting
 
 | Problem | What to do |
 |---|---|
-| **"lancer en administrateur"** | Close it and accept the administrator prompt at launch |
-| **"Capteur CPU illisible"** | Your PC does not share its CPU temperature with Windows. BrideTemp stays at a careful clock |
-| **"aucune carte NVIDIA"** | Install or update the NVIDIA driver, then restart BrideTemp |
+| **"launch as administrator"** | Close it and accept the administrator prompt at launch |
+| **"CPU sensor unreadable"** | Your PC does not share its CPU temperature with Windows. BrideTemp stays at a careful clock |
+| **"no NVIDIA card"** | Install or update the NVIDIA driver, then restart BrideTemp |
 | **Game mode does not turn on** | Use full screen or borderless. Browser windows are ignored on purpose |
-| **The PC crashed while it was running** | Start BrideTemp again, then click *Arrêter le bridage*. The original settings are saved on disk before any change |
+| **The PC crashed while it was running** | Start BrideTemp again, then click *Stop throttling*. The original settings are saved on disk before any change |
 
-**To uninstall:** untick *Démarrer avec Windows*, click *Arrêter le bridage*, then delete `BrideTemp.exe` and the `%LOCALAPPDATA%\BrideTemp` folder.
+**To uninstall:** untick *Start with Windows*, click *Stop throttling*, then delete `BrideTemp.exe` and the `%LOCALAPPDATA%\BrideTemp` folder.
 
 ## Why version 3 exists
 
@@ -139,7 +143,7 @@ $env:BRIDETEMP_NIVEAU='asInvoker'; cargo test
 
 - Tested on a single laptop. The simulations in the tests are simplified.
 - No before/after comparison with version 2 yet.
-- Two real League of Legends games were measured while building version 3. Version 3.0.0 gave 122 FPS on average, with small stutters and short spikes up to 95 °C. Version 3.3.0 stayed cool (66 °C at most) but gave only 96 FPS, because one spike on the desktop held the clock down for the whole game. Version 3.4.0 fixes that, but has not been measured in a game yet.
+- Two real League of Legends games were measured while building version 3. Version 3.0.0 gave 122 FPS on average, with small stutters and short spikes up to 95 °C. Version 3.3.0 stayed cool (66 °C at most) but gave only 96 FPS, because one spike on the desktop held the clock down for the whole game. Version 3.4.0 fixes that. It passes the tests, but has not been measured in a game yet.
 - Anti-cheat vendors have not reviewed it. Use it at your own risk.
 
 ## License

@@ -83,27 +83,27 @@ impl Ui {
             let state = if !e.error.is_empty() {
                 e.error.clone()
             } else if self.read_only {
-                "Lecture seule : rien n'est bridé.".into()
+                "Read-only: nothing is throttled.".into()
             } else if e.gaming() {
-                "Mode jeu actif : turbo permis tant que c'est assez froid.".into()
+                "Game mode active: turbo allowed while the PC stays cool.".into()
             } else {
-                "Bridage actif. Fermer la fenêtre la réduit près de l'horloge.".into()
+                "Throttling active. Closing this window keeps it running near the clock.".into()
             };
             // Pas de notification : la ligne passe simplement en rouge près du seuil du constructeur.
             self.ssd_hot.set(e.ssd.is_some_and(|s| s.temp >= s.warning - 3.0));
             let texts = [
-                format!("CPU : {}   (pic {:.0} °C){}\nFréquence autorisée : {} MHz", temp(e.cpu_temp), e.cpu_peak,
+                format!("CPU: {}   (peak {:.0} °C){}\nAllowed frequency: {} MHz", temp(e.cpu_temp), e.cpu_peak,
                     e.cpu_watts.map_or(String::new(), |w| format!("   {w:.0} W")), e.cpu.level),
                 if e.gpu_present {
-                    format!("GPU : {}   (pic {:.0} °C)\nFréquence autorisée : {} MHz", temp(e.gpu_temp), e.gpu_peak, e.gpu.level)
+                    format!("GPU: {}   (peak {:.0} °C)\nAllowed frequency: {} MHz", temp(e.gpu_temp), e.gpu_peak, e.gpu.level)
                 } else {
-                    "GPU : aucune carte NVIDIA\nSeul le processeur est bridé".into()
+                    "GPU: no NVIDIA card\nOnly the CPU is throttled".into()
                 },
-                e.ssd.map_or("SSD : température non disponible".into(), |s| {
-                    format!("SSD : {:.0} °C   (pic {:.0} °C)\nAlerte constructeur : {:.0} °C", s.temp, e.ssd_peak, s.warning)
+                e.ssd.map_or("SSD: temperature unavailable".into(), |s| {
+                    format!("SSD: {:.0} °C   (peak {:.0} °C)\nManufacturer warning: {:.0} °C", s.temp, e.ssd_peak, s.warning)
                 }),
-                format!("RAM : {}\nBatterie : {}",
-                    e.memory.map_or("--".into(), |(used, total)| format!("{used:.1} / {total:.0} Go utilisés").replace('.', ",")),
+                format!("RAM: {}\nBattery: {}",
+                    e.memory.map_or("--".into(), |(used, total)| format!("{used:.1} / {total:.0} GB used")),
                     e.battery.as_deref().unwrap_or("--")),
                 state,
             ];
@@ -141,7 +141,7 @@ impl Ui {
         if !autostart::set(on) {
             let previous = if on { BST_UNCHECKED } else { BST_CHECKED };
             unsafe { SendMessageW(self.auto_start, BM_SETCHECK, previous as usize, 0) };
-            message(self.window, "Impossible de modifier le démarrage automatique.");
+            message(self.window, "Unable to modify auto-start.");
         }
     }
 
@@ -150,8 +150,8 @@ impl Ui {
             let mut p: POINT = zeroed();
             GetCursorPos(&mut p);
             let menu = CreatePopupMenu();
-            AppendMenuW(menu, MF_STRING, ID_SHOW, wide("Afficher").as_ptr());
-            AppendMenuW(menu, MF_STRING, ID_QUIT, wide("Arrêter le bridage et quitter").as_ptr());
+            AppendMenuW(menu, MF_STRING, ID_SHOW, wide("Show").as_ptr());
+            AppendMenuW(menu, MF_STRING, ID_QUIT, wide("Stop throttling and quit").as_ptr());
             SetForegroundWindow(self.window);
             TrackPopupMenu(menu, TPM_RIGHTBUTTON, p.x, p.y, 0, self.window, null());
             DestroyMenu(menu);
@@ -245,7 +245,11 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
         AdjustWindowRect(&mut r, style, 0);
         let (width, height) = (r.right - r.left, r.bottom - r.top);
         let config = config::load();
-        let title = wide(&format!("BrideTemp - limite {:.0} °C", config.limit));
+        let title = wide(&if config.cpu_limit == config.gpu_limit {
+            format!("BrideTemp - limit {:.0} °C", config.cpu_limit)
+        } else {
+            format!("BrideTemp - CPU {:.0} °C, GPU {:.0} °C", config.cpu_limit, config.gpu_limit)
+        });
         let window = CreateWindowExW(
             WS_EX_COMPOSITED, class.as_ptr(), title.as_ptr(), style,
             (GetSystemMetrics(SM_CXSCREEN) - width) / 2, (GetSystemMetrics(SM_CYSCREEN) - height) / 2,
@@ -266,8 +270,8 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
             c
         };
         let labels = [14, 66, 118, 170, 222].map(|y| child("STATIC", "", 0, [16, y, 410, 44], 0));
-        let auto_start = child("BUTTON", "Démarrer avec Windows", BS_AUTOCHECKBOX as u32 | WS_TABSTOP, [16, 262, 240, 26], ID_AUTO);
-        child("BUTTON", "Arrêter le bridage", WS_TABSTOP, [266, 288, 160, 32], ID_QUIT);
+        let auto_start = child("BUTTON", "Start with Windows", BS_AUTOCHECKBOX as u32 | WS_TABSTOP, [16, 262, 240, 26], ID_AUTO);
+        child("BUTTON", "Stop throttling", WS_TABSTOP, [266, 288, 160, 32], ID_QUIT);
         if autostart::enabled() {
             SendMessageW(auto_start, BM_SETCHECK, BST_CHECKED as usize, 0);
         }

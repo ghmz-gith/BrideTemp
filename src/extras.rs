@@ -146,7 +146,7 @@ impl Battery {
         }
         let mut text = format!("{:.0} %", 100.0 * s.RemainingCapacity as f64 / s.MaxCapacity as f64);
         if self.design > s.MaxCapacity {
-            text += &format!(", usure {:.0} %", 100.0 - 100.0 * s.MaxCapacity as f64 / self.design as f64);
+            text += &format!(", wear {:.0} %", 100.0 - 100.0 * s.MaxCapacity as f64 / self.design as f64);
         }
         if self.cycles > 0 {
             text += &format!(", {} cycles", self.cycles);
