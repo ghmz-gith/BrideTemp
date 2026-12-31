@@ -44,6 +44,7 @@ Only League of Legends has been measured so far. The other uses rely on the same
 - **It learns.** After a spike, it stays below the clock that caused it, and only tries again about 10 minutes later.
 - **Hands off your game.** It only reads the size, style and type of the front window. It never opens, reads or changes the game process.
 - **English and French.** Switch with one click.
+- **Very light on memory.** It is written in Rust, which compiles to native code with no heavy runtime and no built-in browser. Measured with the window open: **about 3 MB of private memory** (about 20 MB with the Windows files it shares with other apps) and less than 0.1 % of the CPU. When it limits an NVIDIA card, a small helper adds about 20 MB, because of the NVIDIA library.
 - **Small.** One file of about 0.5 MB. No installer, no driver, no network access.
 
 ## Measured in a real game
@@ -70,6 +71,8 @@ So it costs about a quarter of the frame rate, for a CPU about 28 °C cooler. Th
 | **System** | Windows 10 and 11, 64-bit | macOS, Linux |
 
 With no NVIDIA card, BrideTemp only controls the CPU.
+
+**Your hardware is not here?** [Help me add it](#help-bridetemp-support-more-pcs).
 
 ## Tutorial
 
@@ -190,6 +193,34 @@ Run the tests with:
 ```powershell
 $env:BRIDETEMP_NIVEAU='asInvoker'; cargo test
 ```
+
+## Help BrideTemp support more PCs
+
+I would love help with **AMD processors, AMD and Intel graphics cards**, and with tests on other laptops. **You do not need to code to help:** a test on your PC is already very useful.
+
+**To test it on your PC:**
+
+1. Play or work for 15 minutes **without** BrideTemp, then 15 minutes **with** it, in the same conditions.
+2. Watch the temperatures, the frame rate and any freeze. A script records the numbers and builds the before/after table for you.
+3. Send a [hardware report](https://github.com/ghmz-gith/BrideTemp/issues/new?template=hardware_report.md), even if the result is bad.
+
+**To add new hardware:**
+
+1. Fork the project and create a branch.
+2. Run the read-only hardware check: it shows what is missing on your PC.
+3. Change only the file for your hardware. The temperature logic stays the same:
+
+| Hardware | File | To do |
+|---|---|---|
+| AMD CPU | `src/cpu.rs` | Check the temperature and the turbo clock |
+| AMD GPU | `src/gpu.rs` | Read the temperature, set and restore the clock with AMD ADLX |
+| Intel GPU | `src/gpu.rs` | The same with the Intel Graphics Control Library |
+
+4. Run the tests, measure before and after, then open a pull request (merge request). The form tells you what to fill in.
+
+**[Read the full guide](CONTRIBUTING.md)**: setup, commands, code to change, test protocol, what to watch, and safety rules.
+
+I will carefully study **every pull request**, to make sure the tool stays safe and usable for everyone.
 
 ## Limits
 
