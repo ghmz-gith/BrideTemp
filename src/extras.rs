@@ -25,25 +25,42 @@ fn i16_at(b: &[u8], i: usize) -> i16 { i16::from_le_bytes([b[i], b[i + 1]]) }
 pub struct SsdTemp {
     pub temp: f64,
     pub warning: f64, // seuil fixé par le constructeur
+    drive: u32,
 }
+
+const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x2D1400;
 
 /// Seuls les disques qui publient leur température (un volume RAID la masque).
 pub struct Ssd {
-    drives: Vec<u32>,
+    drives: Vec<(u32, String)>, // numéro et modèle
 }
 
 impl Ssd {
     pub fn new() -> Self {
-        Self { drives: (0..8).filter(|d| Self::query(*d).is_some()).collect() }
+        Self { drives: (0..8).filter(|d| Self::query(*d).is_some()).map(|d| (d, Self::model(d).unwrap_or_default())).collect() }
     }
 
     /// Le disque le plus proche de son seuil d'alerte.
     pub fn read(&self) -> Option<SsdTemp> {
-        self.drives.iter().filter_map(|d| Self::query(*d)).max_by(|a, b| (a.temp - a.warning).total_cmp(&(b.temp - b.warning)))
+        self.drives.iter().filter_map(|(d, _)| Self::query(*d)).max_by(|a, b| (a.temp - a.warning).total_cmp(&(b.temp - b.warning)))
+    }
+
+    /// Modèle du disque dont la température est affichée.
+    pub fn name(&self, t: Option<SsdTemp>) -> &str {
+        t.and_then(|t| self.drives.iter().find(|(d, _)| *d == t.drive)).map_or("", |(_, name)| name)
+    }
+
+    fn model(drive: u32) -> Option<String> {
+        let f = OpenOptions::new().access_mode(0).share_mode(3).open(format!(r"\\.\PhysicalDrive{drive}")).ok()?;
+        let mut b = [0u8; 1024];
+        let n = ioctl(&f, IOCTL_STORAGE_QUERY_PROPERTY, &[0u8; 12], &mut b)?;
+        // STORAGE_DEVICE_DESCRIPTOR : position du modèle en 16, texte terminé par zéro. Le numéro de série n'est pas lu.
+        let start = u32_at(&b, 16) as usize;
+        let raw = b.get(start..n).filter(|_| start > 0)?.split(|c| *c == 0).next()?;
+        Some(String::from_utf8_lossy(raw).trim().into())
     }
 
     fn query(drive: u32) -> Option<SsdTemp> {
-        const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x2D1400;
         const STORAGE_DEVICE_TEMPERATURE_PROPERTY: u8 = 52;
         // Accès 0 : interroge le pilote sans ouvrir le contenu du disque.
         let f = OpenOptions::new().access_mode(0).share_mode(3).open(format!(r"\\.\PhysicalDrive{drive}")).ok()?;
@@ -58,7 +75,7 @@ impl Ssd {
             .filter(|t| (1..150).contains(t))
             .max()?;
         let warning = Some(i16_at(&b, 10)).filter(|w| (40..120).contains(w)).unwrap_or(75);
-        Some(SsdTemp { temp: temp as f64, warning: warning as f64 })
+        Some(SsdTemp { temp: temp as f64, warning: warning as f64, drive })
     }
 }
 
@@ -100,12 +117,13 @@ pub fn memory() -> Option<(f64, f64)> {
 pub struct Battery {
     design: u32, // capacité neuve, en mWh
     cycles: u32,
+    pub name: String,
 }
 
 impl Battery {
     /// La capacité d'origine ne change pas : une seule lecture au démarrage.
     pub fn new() -> Self {
-        Self::query().unwrap_or(Self { design: 0, cycles: 0 })
+        Self::query().unwrap_or(Self { design: 0, cycles: 0, name: String::new() })
     }
 
     fn query() -> Option<Self> {
@@ -128,9 +146,17 @@ impl Battery {
         // BATTERY_QUERY_INFORMATION { étiquette, BatteryInformation = 0, 0 }
         let mut input = [0u8; 12];
         input[..4].copy_from_slice(&tag);
+        // Niveaux 6 (fabricant) et 4 (modèle) : textes UTF-16.
+        let text = |level: u8| {
+            let (mut q, mut b) = (input, [0u8; 128]);
+            q[4] = level;
+            let n = ioctl(&f, IOCTL_BATTERY_QUERY_INFORMATION, &q, &mut b).unwrap_or(0);
+            crate::names::text(&b[..n].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>())
+        };
+        let name = format!("{} {}", text(6), text(4)).trim().to_string();
         let mut b = [0u8; 36];
         (ioctl(&f, IOCTL_BATTERY_QUERY_INFORMATION, &input, &mut b)? == 36)
-            .then(|| Self { design: u32_at(&b, 12), cycles: u32_at(&b, 32) })
+            .then(|| Self { design: u32_at(&b, 12), cycles: u32_at(&b, 32), name })
     }
 
     pub fn describe(&self) -> Option<String> {

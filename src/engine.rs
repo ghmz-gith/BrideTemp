@@ -1,5 +1,5 @@
 //! Boucle de contrôle : une lecture et un ajustement par seconde.
-use crate::{config::{self, Config}, cpu, extras::{self, SsdTemp}, game, gpu, lang::tr, regulator::{Range, Regulator}};
+use crate::{config::{self, Config}, cpu, extras::{self, SsdTemp}, game, gpu, lang::tr, names, regulator::{Range, Regulator}};
 use std::{fs::File, io::Write};
 
 const SSD_PERIOD: u32 = 10; // secondes : un SSD chauffe lentement
@@ -31,6 +31,8 @@ pub struct Engine {
     pub cpu_peak: f64,
     pub gpu_peak: f64,
     pub error: String,
+    cpu_name: String,
+    ram: names::Ram,
 }
 
 impl Engine {
@@ -69,6 +71,8 @@ impl Engine {
             cpu_peak: 0.0,
             gpu_peak: 0.0,
             error: String::new(),
+            cpu_name: names::cpu(),
+            ram: names::Ram::read(),
         }
     }
 
@@ -77,6 +81,12 @@ impl Engine {
         self.cpu_watts = self.power_sensor.read();
         self.memory = extras::memory();
         self.battery = self.battery_sensor.describe();
+    }
+
+    /// Matériel : CPU, GPU, SSD, RAM et batterie. Vide si le nom est inconnu.
+    pub fn names(&self) -> [String; 4] {
+        let last: Vec<String> = [self.ram.describe(), self.battery_sensor.name.clone()].into_iter().filter(|s| !s.is_empty()).collect();
+        [self.cpu_name.clone(), self.gpu_sensor.name.clone(), self.ssd_sensor.name(self.ssd).into(), last.join("  ·  ")]
     }
 
     pub fn gaming(&self) -> bool {

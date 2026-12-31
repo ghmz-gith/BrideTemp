@@ -59,7 +59,7 @@ League of Legends against bots, same champion, maximum graphics, no frame rate c
 | **1 % low** | **118 FPS** | 81 FPS |
 | **Frames slower than 50 ms** | 0 | 0 |
 
-So it costs about a quarter of the frame rate, for a CPU about 28 °C cooler. This is one game of each, on one laptop: expect different numbers on yours.
+So it costs about a quarter of the frame rate, for a CPU about 28 °C cooler. This is one game of each, on one laptop: expect different numbers on yours. Version 3.7.0 uses the same throttling logic.
 
 ## Compatibility
 
@@ -103,6 +103,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 | **GPU** | Temperature, highest value, and the clock allowed right now |
 | **SSD** | Temperature and the maker's warning threshold. Watched only, never throttled |
 | **RAM / Battery** | Memory used, battery charge and wear |
+| **Grey lines** | The exact model of your CPU, GPU, SSD, memory and battery |
 | **Last line** | Green: all good. It says *Game mode active* in game mode. Red: something to fix |
 
 **Language:** the app follows your Windows language, in French or English. Use the small **FR / EN** button at the top right to switch.
@@ -175,6 +176,7 @@ On my CPU, a 700 MHz cap leaves about a third of the speed it has without turbo.
 | `engine.rs` | One reading and one adjustment per second |
 | `ui.rs` | The Win32 window and the tray icon |
 | `lang.rs` | English and French |
+| `names.rs` | Reads the names of the CPU and the memory |
 
 NVML runs in a separate helper process, so a slow driver never blocks the app. If BrideTemp is killed, the helper notices and gives the GPU its normal clocks back.
 

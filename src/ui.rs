@@ -12,6 +12,7 @@ const ID_AUTO: usize = 1;
 const ID_QUIT: usize = 2;
 const ID_SHOW: usize = 3;
 const ID_LANG: usize = 4;
+const SS_NOPREFIX: u32 = 0x80; // absente de windows-sys
 const WM_TRAY: u32 = WM_APP;
 
 pub fn wide(s: &str) -> Vec<u16> {
@@ -39,10 +40,12 @@ pub fn show_existing() -> bool {
 struct Ui {
     window: HWND,
     labels: [HWND; 5], // CPU, GPU, SSD, RAM et batterie, état
+    names: [HWND; 4], // matériel, sous les quatre premiers
     auto_start: HWND,
     quit: HWND,
     language: HWND,
     texts: RefCell<[String; 5]>,
+    name_texts: RefCell<[String; 4]>,
     tip: RefCell<String>,
     has_error: Cell<bool>,
     ssd_hot: Cell<bool>,
@@ -110,7 +113,7 @@ impl Ui {
     fn display(&self) {
         // Les textes sont préparés d'abord : SetWindowText rappelle window_proc,
         // aucun emprunt du moteur ne doit rester ouvert à ce moment-là.
-        let (texts, tip) = {
+        let (texts, names, tip) = {
             let e = self.engine.borrow();
             self.has_error.set(!e.error.is_empty());
             let state = if !e.error.is_empty() {
@@ -151,13 +154,19 @@ impl Ui {
                     e.battery.as_deref().unwrap_or("--")),
                 state,
             ];
-            (texts, format!("BrideTemp - CPU {}, GPU {}, SSD {}", temp(e.cpu_temp), temp(e.gpu_temp), temp(e.ssd.map(|s| s.temp))))
+            (texts, e.names(), format!("BrideTemp - CPU {}, GPU {}, SSD {}", temp(e.cpu_temp), temp(e.gpu_temp), temp(e.ssd.map(|s| s.temp))))
         };
         if self.visible() {
             let old = self.texts.replace(texts.clone());
             for i in 0..texts.len() {
                 if old[i] != texts[i] {
                     unsafe { SetWindowTextW(self.labels[i], wide(&texts[i]).as_ptr()) };
+                }
+            }
+            let old = self.name_texts.replace(names.clone());
+            for i in 0..names.len() {
+                if old[i] != names[i] {
+                    unsafe { SetWindowTextW(self.names[i], wide(&names[i]).as_ptr()) };
                 }
             }
         }
@@ -224,6 +233,8 @@ impl Ui {
                     SetTextColor(w as HDC, 0x2222B2);
                 } else if state {
                     SetTextColor(w as HDC, 0x006400);
+                } else if self.names.contains(&(l as HWND)) {
+                    SetTextColor(w as HDC, 0x707070);
                 }
                 return Some(GetSysColorBrush(COLOR_WINDOW) as LRESULT);
             },
@@ -291,7 +302,7 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
 
         // WS_CLIPCHILDREN : sans lui, le fond efface par moments les textes et les boutons.
         let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-        let mut r = RECT { left: 0, top: 0, right: s(440), bottom: s(332) };
+        let mut r = RECT { left: 0, top: 0, right: s(440), bottom: s(400) };
         AdjustWindowRect(&mut r, style, 0);
         let (width, height) = (r.right - r.left, r.bottom - r.top);
         let config = config::load();
@@ -316,9 +327,11 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
             SendMessageW(c, WM_SETFONT, font as usize, 1);
             c
         };
-        let labels = [14, 66, 118, 170, 222].map(|y| child("STATIC", "", 0, [16, y, if y == 14 { 362 } else { 410 }, 44], 0));
-        let auto_start = child("BUTTON", "", BS_AUTOCHECKBOX as u32 | WS_TABSTOP, [16, 262, 240, 26], ID_AUTO);
-        let quit = child("BUTTON", "", WS_TABSTOP, [266, 288, 160, 32], ID_QUIT);
+        let labels = [14, 84, 154, 224, 292].map(|y| child("STATIC", "", 0, [16, y, if y == 14 { 362 } else { 410 }, 40], 0));
+        // SS_NOPREFIX : un « & » dans un nom reste un « & ».
+        let names = [54, 124, 194, 264].map(|y| child("STATIC", "", SS_NOPREFIX, [16, y, 410, 20], 0));
+        let auto_start = child("BUTTON", "", BS_AUTOCHECKBOX as u32 | WS_TABSTOP, [16, 330, 240, 26], ID_AUTO);
+        let quit = child("BUTTON", "", WS_TABSTOP, [266, 356, 160, 32], ID_QUIT);
         let language = child("BUTTON", "", WS_TABSTOP, [386, 10, 40, 26], ID_LANG);
         if autostart::enabled() {
             SendMessageW(auto_start, BM_SETCHECK, BST_CHECKED as usize, 0);
@@ -328,10 +341,12 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
         let ui: &'static Ui = Box::leak(Box::new(Ui {
             window,
             labels,
+            names,
             auto_start,
             quit,
             language,
             texts: Default::default(),
+            name_texts: Default::default(),
             tip: RefCell::new("BrideTemp".into()),
             has_error: Cell::new(false),
             ssd_hot: Cell::new(false),

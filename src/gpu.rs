@@ -13,6 +13,7 @@ pub const NEED_ADMIN: i32 = 4;
 // ---------------------------------------------------------------- Température
 pub struct Sensor {
     adapter: u32,
+    pub name: String,
 }
 
 fn query<T>(adapter: u32, kind: KMTQUERYADAPTERINFOTYPE) -> Option<T> {
@@ -34,7 +35,7 @@ fn close(adapter: u32) {
 
 impl Sensor {
     pub fn new() -> Self {
-        Self { adapter: 0 }
+        Self { adapter: 0, name: String::new() }
     }
 
     fn open(&mut self) {
@@ -48,12 +49,12 @@ impl Sensor {
             (list, e.NumAdapters as usize)
         };
         for a in list.iter().take(n) {
-            let nvidia = query::<D3DKMT_ADAPTERREGISTRYINFO>(a.hAdapter, KMTQAITYPE_ADAPTERREGISTRYINFO).is_some_and(|r| {
+            let name = query::<D3DKMT_ADAPTERREGISTRYINFO>(a.hAdapter, KMTQAITYPE_ADAPTERREGISTRYINFO).map(|r| {
                 let name = r.AdapterString;
-                String::from_utf16_lossy(&name).contains("NVIDIA")
+                crate::names::text(&name)
             });
-            if nvidia && self.adapter == 0 {
-                self.adapter = a.hAdapter;
+            if let Some(name) = name.filter(|n| n.contains("NVIDIA") && self.adapter == 0) {
+                (self.adapter, self.name) = (a.hAdapter, name);
             } else {
                 close(a.hAdapter);
             }
