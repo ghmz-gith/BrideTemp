@@ -2,7 +2,7 @@
 
 # BrideTemp
 
-**Keeps a gaming laptop around 82 °C or below, without crushing your CPU in the middle of a game.**
+**Keeps a laptop around 82 °C or below, whatever you do with it. Games get their own automatic mode.**
 
 BrideTemp is a small native Windows app written in Rust. It watches the CPU and GPU temperatures and gently lowers their clocks when they get too hot. When you close it, your original settings come back.
 
@@ -10,6 +10,30 @@ BrideTemp is a small native Windows app written in Rust. It watches the CPU and 
 > Developed and tested on one laptop: Intel Core i7-10875H, GeForce RTX 2070 Super, Windows 11.
 
 ![BrideTemp window](docs/screenshot.png)
+
+## Not only for gamers
+
+BrideTemp runs in the background and protects the PC all the time, with no profile to choose:
+
+- **Everyday use, office work, browsing:** the CPU stays at its base clock, with no turbo, so the PC stays cooler.
+- **Long, heavy work** such as video editing, rendering, 3D, compiling or local AI: the CPU and GPU are slowed down smoothly before they overheat.
+- **Games:** turbo is allowed while the CPU is cool enough.
+
+**The trade-off:** outside full-screen apps, CPU turbo stays off. Rendering or compiling in a normal window is therefore cooler, but slower than with turbo.
+
+Only League of Legends has been measured so far. The other uses rely on the same temperature control, but have no published numbers yet.
+
+## What you need
+
+**Nothing extra to download.** No plugin, no .NET, no Visual C++ package, no Rust: everything is inside `BrideTemp.exe`.
+
+| | Needed? |
+|---|---|
+| Windows 10 or 11, 64-bit | Yes |
+| Intel processor | Yes |
+| [NVIDIA driver](https://www.nvidia.com/drivers) | Only to control an NVIDIA GPU. Most PCs with an NVIDIA card already have it |
+| Administrator rights | Yes, asked at launch |
+| Rust and the Visual Studio C++ Build Tools | Only if you build the app yourself |
 
 ## What it does
 
