@@ -59,7 +59,7 @@ League of Legends against bots, same champion, maximum graphics, no frame rate c
 | **1 % low** | **118 FPS** | 81 FPS |
 | **Frames slower than 50 ms** | 0 | 0 |
 
-So it costs about a quarter of the frame rate, for a CPU about 28 °C cooler. This is one game of each, on one laptop: expect different numbers on yours. Version 3.7.0 uses the same throttling logic.
+So it costs about a quarter of the frame rate, for a CPU about 28 °C cooler. This is one game of each, on one laptop: expect different numbers on yours. Later versions use the same throttling logic.
 
 ## Compatibility
 
@@ -111,6 +111,8 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 ### 4. Play
 
 Start your game in **full screen** or **borderless**. Game mode turns on after 3 seconds and stays on for 15 seconds after you leave, so a quick Alt+Tab does not turn it off.
+
+**Need a reminder?** Click **How it works** in the window for a short explanation.
 
 Closing the window only hides it next to the clock. Double-click the BT icon to bring it back.
 

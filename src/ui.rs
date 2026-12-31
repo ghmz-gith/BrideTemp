@@ -12,6 +12,7 @@ const ID_AUTO: usize = 1;
 const ID_QUIT: usize = 2;
 const ID_SHOW: usize = 3;
 const ID_LANG: usize = 4;
+const ID_HELP: usize = 5;
 const SS_NOPREFIX: u32 = 0x80; // absente de windows-sys
 const WM_TRAY: u32 = WM_APP;
 
@@ -43,6 +44,7 @@ struct Ui {
     names: [HWND; 4], // matériel, sous les quatre premiers
     auto_start: HWND,
     quit: HWND,
+    help: HWND,
     language: HWND,
     texts: RefCell<[String; 5]>,
     name_texts: RefCell<[String; 4]>,
@@ -79,6 +81,32 @@ fn title(c: &Config) -> String {
     }
 }
 
+/// Explication courte, avec les limites en cours.
+fn how_it_works(c: &Config) -> String {
+    let (cpu, gpu) = (c.cpu_limit, c.gpu_limit);
+    let game = if c.game_mode {
+        tr("GAMES\nWhen a game is in full screen, CPU turbo is allowed while the PC is cool enough. BrideTemp never touches the game itself.",
+            "JEUX\nQuand un jeu est en plein écran, le turbo du processeur est permis tant que le PC est assez frais. BrideTemp ne touche jamais au jeu.")
+    } else {
+        tr("GAMES\nGame mode is turned off in your settings.", "JEUX\nLe mode jeu est désactivé dans tes réglages.")
+    };
+    if lang::french() {
+        format!("CHAQUE SECONDE\nBrideTemp lit la température du processeur (CPU) et de la carte graphique NVIDIA (GPU).\n\n\
+            SI ÇA CHAUFFE\nIl baisse leur fréquence par petits pas, pour rester sous {cpu:.0} °C (CPU) et {gpu:.0} °C (GPU). \
+            Un pic d'une ou deux secondes reste possible.\n\n\
+            QUAND ÇA REFROIDIT\nIl rend la vitesse petit à petit.\n\n{game}\n\n\
+            QUAND TU ARRÊTES\nTes réglages d'origine reviennent.\n\n\
+            Un PC plus frais peut aussi être plus lent.")
+    } else {
+        format!("EVERY SECOND\nBrideTemp reads the temperature of the processor (CPU) and the NVIDIA graphics card (GPU).\n\n\
+            WHEN IT GETS HOT\nIt lowers their clocks in small steps, to stay under {cpu:.0} °C (CPU) and {gpu:.0} °C (GPU). \
+            A spike of a second or two is still possible.\n\n\
+            WHEN IT COOLS DOWN\nIt gives the speed back little by little.\n\n{game}\n\n\
+            WHEN YOU STOP IT\nYour original settings come back.\n\n\
+            A cooler PC can also be a slower one.")
+    }
+}
+
 impl Ui {
     /// Textes fixes ; les autres sont refaits à chaque affichage.
     fn translate(&self) {
@@ -87,6 +115,7 @@ impl Ui {
             (self.window, title.as_str()),
             (self.auto_start, tr("Start with Windows", "Démarrer avec Windows")),
             (self.quit, tr("Stop throttling", "Arrêter le bridage")),
+            (self.help, tr("How it works", "Comment ça marche")),
             (self.language, tr("FR", "EN")), // la langue proposée
         ] {
             unsafe { SetWindowTextW(h, wide(text).as_ptr()) };
@@ -244,6 +273,11 @@ impl Ui {
                     DestroyWindow(self.window);
                 },
                 ID_SHOW => self.show(),
+                ID_HELP => {
+                    // Le texte est prêt avant la boîte : la mesure continue pendant qu'elle est ouverte.
+                    let text = how_it_works(&self.engine.borrow().config);
+                    message(self.window, &text);
+                }
                 ID_LANG => {
                     lang::toggle();
                     self.engine.borrow_mut().refresh_details(); // texte de la batterie
@@ -332,6 +366,7 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
         let names = [54, 124, 194, 264].map(|y| child("STATIC", "", SS_NOPREFIX, [16, y, 410, 20], 0));
         let auto_start = child("BUTTON", "", BS_AUTOCHECKBOX as u32 | WS_TABSTOP, [16, 330, 240, 26], ID_AUTO);
         let quit = child("BUTTON", "", WS_TABSTOP, [266, 356, 160, 32], ID_QUIT);
+        let help = child("BUTTON", "", WS_TABSTOP, [16, 356, 160, 32], ID_HELP);
         let language = child("BUTTON", "", WS_TABSTOP, [386, 10, 40, 26], ID_LANG);
         if autostart::enabled() {
             SendMessageW(auto_start, BM_SETCHECK, BST_CHECKED as usize, 0);
@@ -344,6 +379,7 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
             names,
             auto_start,
             quit,
+            help,
             language,
             texts: Default::default(),
             name_texts: Default::default(),
