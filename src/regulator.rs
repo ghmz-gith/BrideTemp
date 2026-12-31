@@ -19,6 +19,10 @@ const LOOK_AHEAD: f64 = 3.0;
 /// Après un dépassement, on reste sous la fréquence en cause, puis on la retente environ 10 min plus tard.
 /// Mesuré en jeu sur un i7-10875H : au-delà de 3,4 GHz, +20 °C en une seconde, que rien ne peut anticiper.
 const STEP_BACK: f64 = 0.05;
+/// Des pics répétés ne doivent pas enfermer le jeu au plancher : la mémoire garde ce quart de la plage.
+const LEARNED_MIN: f64 = 0.25;
+/// Un pic de turbo dure 1 à 2 s. Il faut dépasser la limite plus longtemps pour passer sous le plancher.
+const SUSTAINED: u32 = 3;
 const FORGET: f64 = STEP_BACK / 600.0;
 
 /// Bornes du moment, en MHz : elles changent entre le bureau et le jeu.
@@ -40,12 +44,13 @@ pub struct Regulator {
     smooth: Option<f64>,
     last: Option<f64>,
     learned: f64,
+    hot: u32,
 }
 
 impl Regulator {
     /// `safe` : fréquence prudente quand le capteur ne répond plus.
     pub fn new(min: i32, max: i32, safe: i32, limit: f64) -> Self {
-        Self { level: max, max, min, safe: safe.clamp(min, max), limit, exact: max as f64, smooth: None, last: None, learned: max as f64 }
+        Self { level: max, max, min, safe: safe.clamp(min, max), limit, exact: max as f64, smooth: None, last: None, learned: max as f64, hot: 0 }
     }
 
     /// Un pas par seconde.
@@ -54,8 +59,9 @@ impl Regulator {
         let floor = (range.floor as f64).clamp(min, max);
         self.learned = (self.learned + FORGET * (max - min)).min(max);
         if temp.is_some_and(|t| t >= self.limit) && self.last.is_some_and(|t| t < self.limit) {
-            self.learned = self.learned.min(self.exact - STEP_BACK * (max - min)).max(floor);
+            self.learned = self.learned.min(self.exact - STEP_BACK * (max - min)).max(floor + LEARNED_MIN * (max - floor));
         }
+        self.hot = if temp.is_some_and(|t| t >= self.limit) { self.hot + 1 } else { 0 };
         let ceiling = (range.ceiling as f64).min(self.learned).clamp(min, max);
         let floor = floor.min(ceiling);
         self.exact = self.exact.min(ceiling);
@@ -84,7 +90,7 @@ impl Regulator {
         } else if predicted >= self.limit - 1.0 {
             change = change.min(-(0.04 * (predicted - self.limit + 2.0)).min(FAST_DOWN));
         }
-        if t < self.limit && self.exact >= floor {
+        if self.hot < SUSTAINED && self.exact >= floor {
             self.exact = (self.exact + change * (max - min)).clamp(floor, ceiling);
         } else {
             // La limite passe avant le confort de jeu. Même ici, on cherche l'équilibre par petits pas :
@@ -302,16 +308,29 @@ mod tests {
     fn rejoue_un_journal() {
         let text = std::fs::read_to_string(std::env::var("BRIDETEMP_JOURNAL").unwrap()).unwrap();
         let mut r = cpu();
-        let (mut drops, mut sum, mut n, mut low) = (0, 0, 0, i32::MAX);
+        let (mut drops, mut cool_drops, mut sum, mut n, mut low) = (0, 0, 0, 0, i32::MAX);
         for line in text.lines().skip(1) {
             let v: Vec<&str> = line.split(',').collect();
             let game = v[5] == "1";
             let before = r.level;
             let now = r.update(v[1].parse().ok(), if game { GAME } else { DESKTOP });
             if game {
+                cool_drops += (before - now >= 200 && v[1].parse().is_ok_and(|t: f64| t < 75.0)) as i32;
                 (drops, sum, n, low) = (drops + (before - now >= 200) as i32, sum + now, n + 1, low.min(now));
             }
         }
-        println!("baisses de 200 MHz ou plus : {drops}, moyenne : {} MHz, minimum : {low} MHz", sum / n.max(1));
+        println!("baisses de 200 MHz ou plus : {drops}, dont {cool_drops} sous 75 °C, moyenne : {} MHz, minimum : {low} MHz", sum / n.max(1));
+    }
+
+    #[test]
+    fn des_pics_repetes_n_enferment_pas_le_jeu_au_plancher() {
+        // 2 s à 93 °C toutes les 20 s, quelle que soit la fréquence : le pire cas pour la mémoire.
+        let mut r = cpu();
+        r.update(Some(60.0), DESKTOP);
+        let levels: Vec<i32> =
+            (0..1200).map(|i| r.update(Some(if i % 20 < 2 { 93.0 } else { 68.0 }), GAME)).collect();
+        assert!(levels.iter().all(|l| *l >= GAME.floor), "{:?}", levels.iter().min());
+        let mean = levels[600..].iter().sum::<i32>() / 600;
+        assert!(mean > 2300, "{mean}"); // au moins la fréquence de base
     }
 }
