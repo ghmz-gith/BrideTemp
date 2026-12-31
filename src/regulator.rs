@@ -49,6 +49,11 @@ pub struct Regulator {
 
 impl Regulator {
     /// `safe` : fréquence prudente quand le capteur ne répond plus.
+    /// Nouvelle limite en cours de route : ce qui a été appris avec l'ancienne ne vaut plus.
+    pub fn set_limit(&mut self, limit: f64) {
+        (self.limit, self.learned, self.hot) = (limit, self.max as f64, 0);
+    }
+
     pub fn new(min: i32, max: i32, safe: i32, limit: f64) -> Self {
         Self { level: max, max, min, safe: safe.clamp(min, max), limit, exact: max as f64, smooth: None, last: None, learned: max as f64, hot: 0 }
     }
@@ -271,6 +276,23 @@ mod tests {
         assert!(hottest(&run) < LIMIT + 3.0, "{:.1}", hottest(&run));
         assert!(run[90..].iter().all(|x| x.0 < LIMIT), "{:.1}", hottest(&run[90..]));
         assert!(run.iter().all(|x| x.1 > 1500), "{:?}", run.iter().map(|x| x.1).min());
+    }
+
+    #[test]
+    fn nouvelle_limite_suivie_tout_de_suite() {
+        let mut r = cpu();
+        for _ in 0..60 {
+            r.update(Some(75.0), GAME);
+        }
+        let before = r.level;
+        r.set_limit(70.0);
+        r.update(Some(75.0), GAME);
+        assert!(r.level < before, "{before} -> {}", r.level);
+        r.set_limit(90.0);
+        for _ in 0..60 {
+            r.update(Some(75.0), GAME);
+        }
+        assert_eq!(r.level, before);
     }
 
     #[test]

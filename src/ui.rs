@@ -13,6 +13,7 @@ const ID_QUIT: usize = 2;
 const ID_SHOW: usize = 3;
 const ID_LANG: usize = 4;
 const ID_HELP: usize = 5;
+const ID_LIMIT: usize = 6;
 const SS_NOPREFIX: u32 = 0x80; // absente de windows-sys
 const WM_TRAY: u32 = WM_APP;
 
@@ -45,6 +46,7 @@ struct Ui {
     auto_start: HWND,
     quit: HWND,
     help: HWND,
+    limits: [HWND; 2], // listes de choix : CPU, GPU
     language: HWND,
     texts: RefCell<[String; 5]>,
     name_texts: RefCell<[String; 4]>,
@@ -93,14 +95,16 @@ fn how_it_works(c: &Config) -> String {
     if lang::french() {
         format!("CHAQUE SECONDE\nBrideTemp lit la température du processeur (CPU) et de la carte graphique NVIDIA (GPU).\n\n\
             SI ÇA CHAUFFE\nIl baisse leur fréquence par petits pas, pour rester sous {cpu:.0} °C (CPU) et {gpu:.0} °C (GPU). \
-            Un pic d'une ou deux secondes reste possible.\n\n\
+            Un pic d'une ou deux secondes reste possible. \
+            Choisis tes limites dans les deux listes « Max ».\n\n\
             QUAND ÇA REFROIDIT\nIl rend la vitesse petit à petit.\n\n{game}\n\n\
             QUAND TU ARRÊTES\nTes réglages d'origine reviennent.\n\n\
             Un PC plus frais peut aussi être plus lent.")
     } else {
         format!("EVERY SECOND\nBrideTemp reads the temperature of the processor (CPU) and the NVIDIA graphics card (GPU).\n\n\
             WHEN IT GETS HOT\nIt lowers their clocks in small steps, to stay under {cpu:.0} °C (CPU) and {gpu:.0} °C (GPU). \
-            A spike of a second or two is still possible.\n\n\
+            A spike of a second or two is still possible. \
+            Choose your limits in the two \"Max\" lists.\n\n\
             WHEN IT COOLS DOWN\nIt gives the speed back little by little.\n\n{game}\n\n\
             WHEN YOU STOP IT\nYour original settings come back.\n\n\
             A cooler PC can also be a slower one.")
@@ -218,6 +222,16 @@ impl Ui {
         self.display();
     }
 
+    /// Limite choisie dans les listes : appliquée tout de suite, puis enregistrée.
+    fn change_limits(&self) {
+        let [cpu, gpu] = self.limits.map(|h| (config::MIN + unsafe { SendMessageW(h, CB_GETCURSEL, 0, 0) } as i32) as f64);
+        self.engine.borrow_mut().set_limits(cpu, gpu);
+        self.translate(); // le titre affiche les limites
+        if !config::save_limits(cpu, gpu) {
+            message(self.window, tr("The limits work for now, but could not be saved.", "Les limites sont appliquées, mais n'ont pas pu être enregistrées."));
+        }
+    }
+
     fn toggle_autostart(&self) {
         let on = unsafe { SendMessageW(self.auto_start, BM_GETCHECK, 0, 0) } == BST_CHECKED as isize;
         if !autostart::set(on) {
@@ -273,6 +287,7 @@ impl Ui {
                     DestroyWindow(self.window);
                 },
                 ID_SHOW => self.show(),
+                ID_LIMIT if (w >> 16) as u32 == CBN_SELCHANGE => self.change_limits(),
                 ID_HELP => {
                     // Le texte est prêt avant la boîte : la mesure continue pendant qu'elle est ouverte.
                     let text = how_it_works(&self.engine.borrow().config);
@@ -361,9 +376,18 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
             SendMessageW(c, WM_SETFONT, font as usize, 1);
             c
         };
-        let labels = [14, 84, 154, 224, 292].map(|y| child("STATIC", "", 0, [16, y, if y == 14 { 362 } else { 410 }, 40], 0));
+        let labels = [14, 84, 154, 224, 292].map(|y| child("STATIC", "", 0, [16, y, if y < 150 { 300 } else { 410 }, 40], 0));
         // SS_NOPREFIX : un « & » dans un nom reste un « & ».
-        let names = [54, 124, 194, 264].map(|y| child("STATIC", "", SS_NOPREFIX, [16, y, 410, 20], 0));
+        let names = [54, 124, 194, 264].map(|y| child("STATIC", "", SS_NOPREFIX, [16, y, if y < 190 { 300 } else { 410 }, 20], 0));
+        let limits = [(44, config.cpu_limit), (102, config.gpu_limit)].map(|(y, limit)| {
+            // La hauteur compte la liste ouverte.
+            let list = child("COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_VSCROLL | WS_TABSTOP, [320, y, 106, 260], ID_LIMIT);
+            for t in config::MIN..=config::MAX {
+                SendMessageW(list, CB_ADDSTRING, 0, wide(&format!("Max {t} °C")).as_ptr() as LPARAM);
+            }
+            SendMessageW(list, CB_SETCURSEL, (limit.round() as i32 - config::MIN) as usize, 0);
+            list
+        });
         let auto_start = child("BUTTON", "", BS_AUTOCHECKBOX as u32 | WS_TABSTOP, [16, 330, 240, 26], ID_AUTO);
         let quit = child("BUTTON", "", WS_TABSTOP, [266, 356, 160, 32], ID_QUIT);
         let help = child("BUTTON", "", WS_TABSTOP, [16, 356, 160, 32], ID_HELP);
@@ -380,6 +404,7 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
             auto_start,
             quit,
             help,
+            limits,
             language,
             texts: Default::default(),
             name_texts: Default::default(),
@@ -392,6 +417,9 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
         }));
         UI.set(Some(ui));
         ui.translate();
+        if !ui.engine.borrow().gpu_present {
+            ShowWindow(limits[1], SW_HIDE);
+        }
         ui.tray(NIM_ADD);
         ui.engine.borrow_mut().tick();
         ui.display();

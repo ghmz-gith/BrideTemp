@@ -83,6 +83,12 @@ impl Engine {
         self.battery = self.battery_sensor.describe();
     }
 
+    pub fn set_limits(&mut self, cpu: f64, gpu: f64) {
+        (self.config.cpu_limit, self.config.gpu_limit) = (cpu, gpu);
+        self.cpu.set_limit(cpu);
+        self.gpu.set_limit(gpu);
+    }
+
     /// Matériel : CPU, GPU, SSD, RAM et batterie. Vide si le nom est inconnu.
     pub fn names(&self) -> [String; 4] {
         let last: Vec<String> = [self.ram.describe(), self.battery_sensor.name.clone()].into_iter().filter(|s| !s.is_empty()).collect();

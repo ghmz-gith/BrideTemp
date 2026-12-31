@@ -40,7 +40,7 @@ Only League of Legends has been measured so far. The other uses rely on the same
 - **Smooth throttling.** It aims for 3 °C below the limit (79 °C by default) and adjusts the clocks in small steps, instead of jumping between full speed and minimum speed.
 - **Automatic game mode.** When a full-screen app is in front, CPU turbo is allowed as long as the CPU is cool enough, and the clocks get a higher floor.
 - **The limit comes first.** At the limit (82 °C by default) it keeps lowering the clocks, even below the game floor. Turbo can still cause spikes of a second or two above the limit.
-- **Your limits.** Set one limit for everything, or one for the CPU and another for the GPU ([settings](#settings-optional)).
+- **Your limits.** Set one limit for everything, or one for the CPU and another for the GPU, right in the window.
 - **It learns.** After a spike, it stays below the clock that caused it, and only tries again about 10 minutes later.
 - **Hands off your game.** It only reads the size, style and type of the front window. It never opens, reads or changes the game process.
 - **English and French.** Switch with one click.
@@ -99,6 +99,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 | Line | Meaning |
 |---|---|
+| **Max** | The two lists on the right set the temperature limits, one for the CPU and one for the GPU, from 65 to 95 °C. They apply at once and are saved |
 | **CPU** | Temperature, highest value since launch (*peak*), power in watts, and the clock allowed right now |
 | **GPU** | Temperature, highest value, and the clock allowed right now |
 | **SSD** | Temperature and the maker's warning threshold. Watched only, never throttled |
@@ -126,7 +127,9 @@ Click **Stop throttling**. Your original power settings and GPU clock are restor
 
 ## Settings (optional)
 
-Create `%LOCALAPPDATA%\BrideTemp\config.txt`, then restart BrideTemp. For example, 85 °C for the CPU and 75 °C for the GPU:
+**Temperature limits:** choose them in the window, in the two **Max** lists. No restart needed.
+
+**Everything else** is in a text file. Create `%LOCALAPPDATA%\BrideTemp\config.txt`, then restart BrideTemp. For example, 85 °C for the CPU and 75 °C for the GPU:
 
 ```ini
 cpu_limit=85
