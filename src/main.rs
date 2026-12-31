@@ -4,6 +4,7 @@
 
 mod autostart;
 mod config;
+mod core_temp;
 mod cpu;
 mod engine;
 mod extras;

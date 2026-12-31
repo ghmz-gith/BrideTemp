@@ -1,6 +1,6 @@
 [package]
 name = "BrideTemp"
-version = "3.9.0"
+version = "3.10.0"
 edition = "2021"
 build = "build.rs"
 
@@ -14,6 +14,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security",
     "Win32_System_IO",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
     "Win32_System_Performance",
     "Win32_System_Power",
     "Win32_System_Registry",

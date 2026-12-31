@@ -25,13 +25,14 @@ Only League of Legends has been measured so far. The other uses rely on the same
 
 ## What you need
 
-**Nothing extra to download.** No plugin, no .NET, no Visual C++ package, no Rust: everything is inside `BrideTemp.exe`.
+**On most PCs, nothing extra to download.** No plugin, no .NET, no Visual C++ package, no Rust: everything is inside `BrideTemp.exe`.
 
 | | Needed? |
 |---|---|
 | Windows 10 or 11, 64-bit | Yes |
 | Intel processor | Yes |
 | [NVIDIA driver](https://www.nvidia.com/drivers) | Only to control an NVIDIA GPU. Most PCs with an NVIDIA card already have it |
+| [Core Temp](https://www.alcpu.com/CoreTemp/) | Only if BrideTemp says **"No CPU temperature"**. [What to do](#no-cpu-temperature) |
 | Administrator rights | Yes, asked at launch |
 | Rust and the Visual Studio C++ Build Tools | Only if you build the app yourself |
 
@@ -148,6 +149,7 @@ log=off
 | `gpu_limit` | 65 to 95, in °C, for the GPU only | same as `limit` |
 | `game_mode` | `on` or `off` | `on` |
 | `log` | `on` writes temperatures and clocks every second to `journal.csv`, in the same folder | `off` |
+| `core_temp` | `on` always reads the CPU temperature from Core Temp instead of Windows | `off` |
 
 These are upper limits: BrideTemp aims 3 °C below them. The window title shows the limits in use.
 
@@ -156,10 +158,25 @@ These are upper limits: BrideTemp aims 3 °C below them. The window title shows 
 | Problem | What to do |
 |---|---|
 | **"launch as administrator"** | Close it and accept the administrator prompt at launch |
-| **"CPU sensor unreadable"** | Your PC does not share its CPU temperature with Windows. BrideTemp stays at a careful clock |
+| **"No CPU temperature"** | Install and open Core Temp: [see below](#no-cpu-temperature) |
+| **The CPU temperature never changes, or looks wrong** | Use Core Temp instead of Windows: [see below](#no-cpu-temperature) |
 | **"no NVIDIA card"** | Install or update the NVIDIA driver, then restart BrideTemp |
 | **Game mode does not turn on** | Use full screen or borderless. Browser windows are ignored on purpose |
 | **The PC crashed while it was running** | Start BrideTemp again, then click *Stop throttling*. The original settings are saved on disk before any change |
+
+### No CPU temperature
+
+Some PCs do not give their CPU temperature to Windows. BrideTemp can then read it from **Core Temp**, a small separate app, free for personal use:
+
+1. Download it from the [official site](https://www.alcpu.com/CoreTemp/). The ZIP version ("More downloads") needs no installation.
+2. Open Core Temp and **leave it running**. You can minimize it.
+3. BrideTemp finds it by itself within a second. The red message disappears.
+
+Without any temperature, BrideTemp keeps the CPU at a low, careful clock, so the PC is slower.
+
+**If Windows gives a wrong temperature**, add `core_temp=on` to [config.txt](#settings-optional) and restart BrideTemp. It will then only use Core Temp.
+
+Core Temp is not part of BrideTemp and uses its own driver. If you play games with a strict anti-cheat, check that it is accepted.
 
 **To uninstall:** untick *Start with Windows*, click *Stop throttling*, then delete `BrideTemp.exe` and the `%LOCALAPPDATA%\BrideTemp` folder.
 
@@ -184,6 +201,7 @@ On my CPU, a 700 MHz cap leaves about a third of the speed it has without turbo.
 | `engine.rs` | One reading and one adjustment per second |
 | `ui.rs` | The Win32 window and the tray icon |
 | `lang.rs` | English and French |
+| `core_temp.rs` | Reads the CPU temperature from Core Temp when Windows has none |
 | `names.rs` | Reads the names of the CPU and the memory |
 
 NVML runs in a separate helper process, so a slow driver never blocks the app. If BrideTemp is killed, the helper notices and gives the GPU its normal clocks back.

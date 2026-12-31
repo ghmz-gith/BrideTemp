@@ -10,11 +10,13 @@ pub struct Config {
     pub game_mode: bool,
     /// Écrit une ligne par seconde dans journal.csv, pour comparer deux parties.
     pub log: bool,
+    /// Toujours lire Core Temp, quand la température donnée par Windows est fausse.
+    pub core_temp: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { cpu_limit: LIMIT, gpu_limit: LIMIT, game_mode: true, log: false }
+        Self { cpu_limit: LIMIT, gpu_limit: LIMIT, game_mode: true, log: false, core_temp: false }
     }
 }
 
@@ -38,6 +40,7 @@ fn parse(text: &str) -> Config {
             "gpu_limit" => gpu = limit.or(gpu),
             "game_mode" => c.game_mode = on,
             "log" => c.log = on,
+            "core_temp" => c.core_temp = on,
             _ => {}
         }
     }
@@ -71,14 +74,14 @@ mod tests {
     fn valeurs_absentes_ou_folles_ignorees() {
         assert_eq!(parse(""), Config::default());
         assert_eq!(parse("limit=150\nbruit\nlimit = abc"), Config::default());
-        assert_eq!(parse("limit = 78\r\ngame_mode=0\r\nlog=on"), Config { cpu_limit: 78.0, gpu_limit: 78.0, game_mode: false, log: true });
+        assert_eq!(parse("limit = 78\r\ngame_mode=0\r\nlog=on\r\ncore_temp=on"), Config { cpu_limit: 78.0, gpu_limit: 78.0, game_mode: false, log: true, core_temp: true });
     }
 
     #[test]
     fn enregistrer_les_limites_garde_les_autres_reglages() {
         let text = with_limits("limit=82\r\ngame_mode=off\r\nlog=on\r\ncpu_limit = 70", 85.0, 75.0);
         assert_eq!(text, "game_mode=off\nlog=on\ncpu_limit=85\ngpu_limit=75\n");
-        assert_eq!(parse(&text), Config { cpu_limit: 85.0, gpu_limit: 75.0, game_mode: false, log: true });
+        assert_eq!(parse(&text), Config { cpu_limit: 85.0, gpu_limit: 75.0, game_mode: false, log: true, core_temp: false });
         assert_eq!(with_limits(&text, 85.0, 75.0), text);
     }
 

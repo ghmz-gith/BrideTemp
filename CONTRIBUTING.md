@@ -53,7 +53,7 @@ You should not need to touch the temperature logic. Each piece of hardware only 
 
 | I want to add | File | What to change | Where to start |
 |---|---|---|---|
-| **AMD CPU** | `src/cpu.rs` | `Sensor::read` if the temperature is missing or wrong, and `turbo_clock`, which only guesses the turbo on AMD | `Limiter` uses the Windows power plan, so it may already work. Test it first |
+| **AMD CPU** | `src/cpu.rs` | `turbo_clock` only guesses the turbo on AMD: give it the real value. If the temperature is missing or wrong, try Core Temp first (`core_temp=on`) | `Limiter` uses the Windows power plan, so it may already work. Test it first |
 | **AMD GPU** | `src/gpu.rs` | `Sensor::open` keeps only cards named "NVIDIA". Then add AMD next to `Nvml` and `max_clock` | [AMD ADLX](https://github.com/GPUOpen-LibrariesAndSDKs/ADLX), the official library |
 | **Intel GPU** | `src/gpu.rs` | The same places as for AMD | [Intel Graphics Control Library](https://github.com/intel/drivers.gpu.control-library) |
 | **Another Intel CPU or NVIDIA GPU** | Maybe nothing | Run the test protocol first | A report alone is already very useful |

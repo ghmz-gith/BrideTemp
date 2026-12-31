@@ -1,5 +1,5 @@
 //! Boucle de contrôle : une lecture et un ajustement par seconde.
-use crate::{config::{self, Config}, cpu, extras::{self, SsdTemp}, game, gpu, lang::tr, names, regulator::{Range, Regulator}};
+use crate::{config::{self, Config}, core_temp, cpu, extras::{self, SsdTemp}, game, gpu, lang::tr, names, regulator::{Range, Regulator}};
 use std::{fs::File, io::Write};
 
 const SSD_PERIOD: u32 = 10; // secondes : un SSD chauffe lentement
@@ -116,7 +116,9 @@ impl Engine {
             self.ssd_peak = self.ssd_peak.max(self.ssd.map_or(0.0, |s| s.temp));
         }
         self.ticks = self.ticks.wrapping_add(1);
-        self.cpu_temp = self.cpu_sensor.read();
+        // Core Temp ne sert que si Windows ne donne rien, ou si l'utilisateur l'impose.
+        let windows = if self.config.core_temp { None } else { self.cpu_sensor.read() };
+        self.cpu_temp = windows.or_else(core_temp::read);
         self.gpu_temp = self.gpu_sensor.read();
         self.cpu_peak = self.cpu_peak.max(self.cpu_temp.unwrap_or(0.0));
         self.gpu_peak = self.gpu_peak.max(self.gpu_temp.unwrap_or(0.0));
@@ -130,7 +132,7 @@ impl Engine {
 
         self.error.clear();
         if self.cpu_temp.is_none() {
-            self.error += tr("CPU sensor unreadable: prudent throttling. ", "Capteur CPU illisible : bridage prudent. ");
+            self.error += tr("No CPU temperature: install and open Core Temp. ", "Pas de température CPU : installe et ouvre Core Temp. ");
         }
         if self.gpu_present && self.gpu_temp.is_none() {
             self.error += tr("NVIDIA GPU unreadable. ", "GPU NVIDIA illisible. ");

@@ -1,5 +1,5 @@
 //! Vérifications sur le vrai matériel : "--test fichier" et "--essai fichier limite secondes".
-use crate::{config::Config, cpu, engine::Engine, extras, gpu};
+use crate::{config::Config, core_temp, cpu, engine::Engine, extras, gpu};
 use std::{fs::File, io::Write, thread, time::{Duration, Instant}};
 
 /// Débit de calcul sur 8 threads : prouve l'effet réel du bridage.
@@ -25,8 +25,8 @@ pub fn self_test(path: &str, read_only: bool) -> std::io::Result<i32> {
         fails += !ok as i32;
         writeln!(f, "{} {name} : {value}", if ok { "OK   " } else { "FAIL" })
     };
-    let t = cpu::Sensor::new().read();
-    check(t.is_some(), "CPU sensor", format!("{t:.1?}"))?;
+    let (t, c) = (cpu::Sensor::new().read(), core_temp::read());
+    check(t.or(c).is_some(), "CPU sensor", format!("Windows {t:.1?}, Core Temp {c:.1?}"))?;
     let t = gpu::Sensor::new().read();
     check(t.is_some(), "GPU sensor", format!("{t:.1?}"))?;
     let t = extras::Ssd::new().read();
