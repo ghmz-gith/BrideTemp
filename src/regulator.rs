@@ -58,7 +58,9 @@ impl Regulator {
         let (min, max) = (self.min as f64, self.max as f64);
         let floor = (range.floor as f64).clamp(min, max);
         self.learned = (self.learned + FORGET * (max - min)).min(max);
-        if temp.is_some_and(|t| t >= self.limit) && self.last.is_some_and(|t| t < self.limit) {
+        // Au bureau le turbo est coupé : un pic n'y apprend rien sur la fréquence à éviter en jeu.
+        let turbo = range.ceiling >= self.max;
+        if turbo && temp.is_some_and(|t| t >= self.limit) && self.last.is_some_and(|t| t < self.limit) {
             self.learned = self.learned.min(self.exact - STEP_BACK * (max - min)).max(floor + LEARNED_MIN * (max - floor));
         }
         self.hot = if temp.is_some_and(|t| t >= self.limit) { self.hot + 1 } else { 0 };
@@ -332,5 +334,18 @@ mod tests {
         assert!(levels.iter().all(|l| *l >= GAME.floor), "{:?}", levels.iter().min());
         let mean = levels[600..].iter().sum::<i32>() / 600;
         assert!(mean > 2300, "{mean}"); // au moins la fréquence de base
+    }
+
+    #[test]
+    fn un_pic_au_bureau_ne_bride_pas_la_partie_suivante() {
+        // Mesuré : un pic avant la partie bloquait le jeu vers 2 400 MHz pendant 25 minutes, à 58 °C.
+        let mut r = cpu();
+        for t in [60.0, 84.0, 66.0, 60.0] {
+            r.update(Some(t), DESKTOP);
+        }
+        for _ in 0..40 {
+            r.update(Some(60.0), GAME);
+        }
+        assert_eq!(r.level, 5100);
     }
 }

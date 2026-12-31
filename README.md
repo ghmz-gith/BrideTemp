@@ -139,7 +139,7 @@ $env:BRIDETEMP_NIVEAU='asInvoker'; cargo test
 
 - Tested on a single laptop. The simulations in the tests are simplified.
 - No before/after comparison with version 2 yet.
-- One real League of Legends game was measured with version 3.0.0: 122 FPS on average, but with small stutters and short spikes up to 95 °C. The stutters lined up with moments when the app lowered the clock too much on a cool CPU. Version 3.3.0 fixes that and learns from spikes, but has not been measured in a game yet.
+- Two real League of Legends games were measured while building version 3. Version 3.0.0 gave 122 FPS on average, with small stutters and short spikes up to 95 °C. Version 3.3.0 stayed cool (66 °C at most) but gave only 96 FPS, because one spike on the desktop held the clock down for the whole game. Version 3.4.0 fixes that, but has not been measured in a game yet.
 - Anti-cheat vendors have not reviewed it. Use it at your own risk.
 
 ## License
