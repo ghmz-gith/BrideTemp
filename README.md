@@ -120,7 +120,7 @@ On my CPU, a 700 MHz cap leaves about a third of the speed it has without turbo.
 
 | File | Role |
 |---|---|
-| `regulator.rs` | Turns a temperature into an allowed clock. Looks 3 seconds ahead to brake before the limit |
+| `regulator.rs` | Turns a temperature into an allowed clock. Follows the trend 3 seconds ahead to brake before the limit |
 | `game.rs` | Detects a full-screen window |
 | `cpu.rs` | Reads the Windows thermal counter, sets the clock limit and turbo through the Windows power plan |
 | `gpu.rs` | Reads the temperature through Windows, limits the clock with NVIDIA's NVML library |
@@ -138,8 +138,8 @@ $env:BRIDETEMP_NIVEAU='asInvoker'; cargo test
 ## Limits
 
 - Tested on a single laptop. The simulations in the tests are simplified.
-- No before/after frame rate measurement yet.
-- In a real League of Legends game, version 3.0.0 averaged 72 °C but had 45 short spikes, up to 95 °C, when turbo went above 3.4 GHz. Version 3.1.0 adds the "it learns" rule to fix this. It has not been measured in a game yet.
+- No before/after comparison with version 2 yet.
+- One real League of Legends game was measured with version 3.0.0: 122 FPS on average, but with small stutters and short spikes up to 95 °C. The stutters lined up with moments when the app lowered the clock too much on a cool CPU. Version 3.2.0 fixes that and learns from spikes, but has not been measured in a game yet.
 - Anti-cheat vendors have not reviewed it. Use it at your own risk.
 
 ## License

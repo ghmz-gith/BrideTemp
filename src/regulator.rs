@@ -69,10 +69,16 @@ impl Regulator {
         self.smooth = Some(smooth);
 
         // Le capteur grimpe vite au début d'une scène chargée : on freine avant d'arriver à la limite.
-        let predicted = t + LOOK_AHEAD * (t - self.last.replace(t).unwrap_or(t)).max(0.0);
+        // On suit la tendance lissée : d'une seconde à l'autre, le capteur saute de 5 °C sans raison.
+        let predicted = t + LOOK_AHEAD * (smooth - old).max(0.0);
+        self.last = Some(t);
 
         let gap = self.limit - MARGIN - smooth;
         let mut change = (KI * gap - KP * (smooth - old)).clamp(-MAX_DOWN, MAX_UP);
+        if predicted < self.limit - MARGIN {
+            // PC frais : une hausse de quelques degrés est normale. Freiner ici faisait saccader le jeu.
+            change = change.max(0.0);
+        }
         if t >= self.limit {
             change = change.min(-0.15).min(-(0.04 * (predicted - self.limit + 2.0)).min(FAST_DOWN));
         } else if predicted >= self.limit - 1.0 {
@@ -274,5 +280,38 @@ mod tests {
         }
         assert!(spikes <= 3, "{spikes}"); // 45 dans la vraie partie, sans cette mémoire
         assert!(r.level > 3000, "{}", r.level);
+    }
+
+    #[test]
+    fn pas_de_freinage_quand_le_pc_est_frais() {
+        // Températures relevées en jeu : elles sautent de quelques degrés, loin de la limite.
+        let mut r = cpu();
+        r.update(Some(60.0), DESKTOP);
+        let mut before = r.level;
+        for t in [60.1, 64.1, 61.1, 66.1, 62.1, 60.1, 65.1, 68.1, 63.1, 61.1, 66.1, 70.1].repeat(20) {
+            let now = r.update(Some(t), GAME);
+            assert!(now >= before, "{t} °C : {before} -> {now}");
+            before = now;
+        }
+        assert_eq!(r.level, 5100);
+    }
+
+    /// Rejoue les températures d'un vrai journal : BRIDETEMP_JOURNAL=journal.csv cargo test rejoue -- --ignored --nocapture
+    #[test]
+    #[ignore = "demande un journal enregistré en jeu"]
+    fn rejoue_un_journal() {
+        let text = std::fs::read_to_string(std::env::var("BRIDETEMP_JOURNAL").unwrap()).unwrap();
+        let mut r = cpu();
+        let (mut drops, mut sum, mut n, mut low) = (0, 0, 0, i32::MAX);
+        for line in text.lines().skip(1) {
+            let v: Vec<&str> = line.split(',').collect();
+            let game = v[5] == "1";
+            let before = r.level;
+            let now = r.update(v[1].parse().ok(), if game { GAME } else { DESKTOP });
+            if game {
+                (drops, sum, n, low) = (drops + (before - now >= 200) as i32, sum + now, n + 1, low.min(now));
+            }
+        }
+        println!("baisses de 200 MHz ou plus : {drops}, moyenne : {} MHz, minimum : {low} MHz", sum / n.max(1));
     }
 }
