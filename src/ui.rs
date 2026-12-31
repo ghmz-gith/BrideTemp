@@ -1,5 +1,5 @@
 //! Fenêtre Win32 et icône près de l'horloge. Tout tourne sur un seul thread.
-use crate::{autostart, engine::Engine, regulator::LIMIT};
+use crate::{autostart, config, engine::Engine};
 use std::{cell::{Cell, RefCell}, mem::zeroed, ptr::{null, null_mut}};
 use windows_sys::Win32::{
     Foundation::*,
@@ -84,15 +84,21 @@ impl Ui {
                 e.error.clone()
             } else if self.read_only {
                 "Lecture seule : rien n'est bridé.".into()
+            } else if e.gaming() {
+                "Mode jeu actif : turbo permis tant que c'est assez froid.".into()
             } else {
                 "Bridage actif. Fermer la fenêtre la réduit près de l'horloge.".into()
             };
             // Pas de notification : la ligne passe simplement en rouge près du seuil du constructeur.
             self.ssd_hot.set(e.ssd.is_some_and(|s| s.temp >= s.warning - 3.0));
             let texts = [
-                format!("CPU : {}   (pic {:.0} °C){}\nPuissance autorisée : {} %", temp(e.cpu_temp), e.cpu_peak,
+                format!("CPU : {}   (pic {:.0} °C){}\nFréquence autorisée : {} MHz", temp(e.cpu_temp), e.cpu_peak,
                     e.cpu_watts.map_or(String::new(), |w| format!("   {w:.0} W")), e.cpu.level),
-                format!("GPU : {}   (pic {:.0} °C)\nFréquence maximale : {} MHz", temp(e.gpu_temp), e.gpu_peak, e.gpu.level),
+                if e.gpu_present {
+                    format!("GPU : {}   (pic {:.0} °C)\nFréquence autorisée : {} MHz", temp(e.gpu_temp), e.gpu_peak, e.gpu.level)
+                } else {
+                    "GPU : aucune carte NVIDIA\nSeul le processeur est bridé".into()
+                },
                 e.ssd.map_or("SSD : température non disponible".into(), |s| {
                     format!("SSD : {:.0} °C   (pic {:.0} °C)\nAlerte constructeur : {:.0} °C", s.temp, e.ssd_peak, s.warning)
                 }),
@@ -238,8 +244,10 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
         let mut r = RECT { left: 0, top: 0, right: s(440), bottom: s(332) };
         AdjustWindowRect(&mut r, style, 0);
         let (width, height) = (r.right - r.left, r.bottom - r.top);
+        let config = config::load();
+        let title = wide(&format!("BrideTemp - limite {:.0} °C", config.limit));
         let window = CreateWindowExW(
-            WS_EX_COMPOSITED, class.as_ptr(), wide("BrideTemp - limite 82 °C").as_ptr(), style,
+            WS_EX_COMPOSITED, class.as_ptr(), title.as_ptr(), style,
             (GetSystemMetrics(SM_CXSCREEN) - width) / 2, (GetSystemMetrics(SM_CYSCREEN) - height) / 2,
             width, height, null_mut(), null_mut(), instance, null(),
         );
@@ -275,7 +283,7 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
             ssd_hot: Cell::new(false),
             taskbar_created: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
             read_only,
-            engine: RefCell::new(Engine::new(LIMIT, read_only)),
+            engine: RefCell::new(Engine::new(config, read_only)),
         }));
         UI.set(Some(ui));
         ui.tray(NIM_ADD);

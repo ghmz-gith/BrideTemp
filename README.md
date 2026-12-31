@@ -1,0 +1,145 @@
+# BrideTemp
+
+**Keeps a gaming laptop under 82 °C without freezing your game.**
+
+BrideTemp is a small native Windows app written in Rust. It watches the CPU and GPU temperatures and gently lowers their clocks when they get too hot. When you close it, your original settings come back.
+
+> **Works with Intel processors and NVIDIA graphics cards**, on Windows 10 and 11.
+> Developed and tested on one laptop: Intel Core i7-10875H, GeForce RTX 2070 Super, Windows 11.
+
+![BrideTemp window](docs/screenshot.png)
+
+*The interface is in French for now.*
+
+## What it does
+
+- **Smooth throttling.** It aims for 79 °C and adjusts the clocks in small steps, instead of jumping between full speed and minimum speed.
+- **Automatic game mode.** When a full-screen app is in front, CPU turbo is allowed as long as the CPU is cool enough, and the clocks get a higher floor.
+- **The limit comes first.** At 82 °C it keeps lowering the clocks, even below the game floor.
+- **Hands off your game.** It only reads the size, style and type of the front window. It never opens, reads or changes the game process.
+- **Small.** One file of about 0.4 MB. No installer, no driver, no network access.
+
+## Compatibility
+
+| | Supported | Not supported |
+|---|---|---|
+| **CPU** | Intel | AMD is untested |
+| **GPU** | NVIDIA, with its normal driver | AMD and Intel GPUs are ignored |
+| **System** | Windows 10 and 11, 64-bit | macOS, Linux |
+
+With no NVIDIA card, BrideTemp only controls the CPU.
+
+## Tutorial
+
+### 1. Get the app
+
+**Easy way:** download `BrideTemp.exe` from the Releases page of this repository, and put it in a folder you will keep, for example `C:\Program Files\BrideTemp`.
+
+**From source:**
+
+1. Install [Rust](https://rustup.rs). If it asks for the Visual Studio C++ Build Tools, accept.
+2. Download this repository, then open PowerShell in its folder.
+3. Run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+`BrideTemp.exe` appears in the same folder.
+
+### 2. Start it
+
+1. Double-click `BrideTemp.exe`.
+2. Windows asks for administrator rights. Accept: changing the GPU clock requires them.
+3. If SmartScreen shows a warning, it is because the file is not signed. You can build it yourself from source instead.
+
+### 3. Read the window
+
+| Line | Meaning |
+|---|---|
+| **CPU** | Temperature, highest value since launch (*pic*), power in watts, and the clock allowed right now |
+| **GPU** | Temperature, highest value, and the clock allowed right now |
+| **SSD** | Temperature and the maker's warning threshold. Watched only, never throttled |
+| **RAM / Batterie** | Memory used, battery charge and wear |
+| **Last line** | Green: all good. It says *Mode jeu actif* in game mode. Red: something to fix |
+
+### 4. Play
+
+Start your game in **full screen** or **borderless**. Game mode turns on after 3 seconds and stays on for 15 seconds after you leave, so a quick Alt+Tab does not turn it off.
+
+Closing the window only hides it next to the clock. Double-click the shield icon to bring it back.
+
+### 5. Start it with Windows (optional)
+
+Tick **Démarrer avec Windows**. It then starts hidden, with no administrator prompt.
+
+### 6. Stop it
+
+Click **Arrêter le bridage** (stop throttling). Your original power settings and GPU clock are restored.
+
+## Settings (optional)
+
+Create `%LOCALAPPDATA%\BrideTemp\config.txt`, then restart BrideTemp:
+
+```ini
+limit=82
+game_mode=on
+log=off
+```
+
+| Name | Values | Default |
+|---|---|---|
+| `limit` | 65 to 95, in °C | `82` |
+| `game_mode` | `on` or `off` | `on` |
+| `log` | `on` writes temperatures and clocks every second to `journal.csv`, in the same folder | `off` |
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| **"lancer en administrateur"** | Close it and accept the administrator prompt at launch |
+| **"Capteur CPU illisible"** | Your PC does not share its CPU temperature with Windows. BrideTemp stays at a careful clock |
+| **"aucune carte NVIDIA"** | Install or update the NVIDIA driver, then restart BrideTemp |
+| **Game mode does not turn on** | Use full screen or borderless. Browser windows are ignored on purpose |
+| **The PC crashed while it was running** | Start BrideTemp again, then click *Arrêter le bridage*. The original settings are saved on disk before any change |
+
+**To uninstall:** untick *Démarrer avec Windows*, click *Arrêter le bridage*, then delete `BrideTemp.exe` and the `%LOCALAPPDATA%\BrideTemp` folder.
+
+## Why version 3 exists
+
+I play League of Legends, and one day my screen froze for about 6 seconds while version 2 was running. I died, of course.
+
+I could not prove the cause afterwards, but reading the code showed a serious flaw. A single second at 81 °C cut the CPU to 30 %, then it took more than a minute to recover:
+
+![Clock after a one second spike](docs/spike.svg)
+
+On my CPU, a 700 MHz cap leaves about a third of the speed it has without turbo. Version 3 replaces that logic, and this exact case is now a test.
+
+## How it works
+
+| File | Role |
+|---|---|
+| `regulator.rs` | Turns a temperature into an allowed clock. Looks 3 seconds ahead to brake before the limit |
+| `game.rs` | Detects a full-screen window |
+| `cpu.rs` | Reads the Windows thermal counter, sets the clock limit and turbo through the Windows power plan |
+| `gpu.rs` | Reads the temperature through Windows, limits the clock with NVIDIA's NVML library |
+| `engine.rs` | One reading and one adjustment per second |
+| `ui.rs` | The Win32 window and the tray icon |
+
+NVML runs in a separate helper process, so a slow driver never blocks the app. If BrideTemp is killed, the helper notices and gives the GPU its normal clocks back.
+
+Run the tests with:
+
+```powershell
+$env:BRIDETEMP_NIVEAU='asInvoker'; cargo test
+```
+
+## Limits
+
+- Tested on a single laptop. The simulations in the tests are simplified.
+- No before/after frame rate measurement yet.
+- Anti-cheat vendors have not reviewed it. Use it at your own risk.
+
+## License
+
+[MIT](LICENSE). Built by [Aymane Limam](https://aymanelimam.com), with AI agents.

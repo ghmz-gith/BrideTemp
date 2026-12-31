@@ -1,5 +1,5 @@
 //! Vérifications sur le vrai matériel : "--test fichier" et "--essai fichier limite secondes".
-use crate::{cpu, engine::Engine, extras, gpu};
+use crate::{config::Config, cpu, engine::Engine, extras, gpu};
 use std::{fs::File, io::Write, thread, time::{Duration, Instant}};
 
 /// Débit de calcul sur 8 threads : prouve l'effet réel du bridage.
@@ -51,33 +51,40 @@ pub fn self_test(path: &str, read_only: bool) -> std::io::Result<i32> {
     let state = || cpu::active().and_then(|s| cpu::read(&s));
     let before = state();
     let mut c = cpu::Limiter::load();
-    let mut speed = |percent| {
-        let r = c.apply(percent);
+    let base = cpu::base_clock();
+    let mut speed = |mhz| {
+        let r = c.apply(mhz);
         thread::sleep(Duration::from_secs(1));
         (r, bench())
     };
-    let ((r1, full), (r2, half)) = (speed(99), speed(50));
+    let ((r1, full), (r2, half), (r3, turbo)) = (speed(base), speed(base / 2), speed(cpu::turbo_clock(base)));
     c.restore();
-    check(r1.is_ok() && r2.is_ok() && half < full * 0.7, "CPU bridé à 50 %, débit réel", format!("{:.0} %", 100.0 * half / full))?;
+    check(r1.is_ok() && r2.is_ok() && half < full * 0.7, "CPU bridé à la moitié, débit réel", format!("{:.0} %", 100.0 * half / full))?;
+    check(r3.is_ok() && turbo > full * 1.1, "turbo rendu, débit réel", format!("{:.0} %", 100.0 * turbo / full))?;
     let after = state();
     check(before.is_ok() && before == after, "CPU restauré", format!("{after:?}"))?;
 
-    let max = gpu::max_clock();
-    let mut g = gpu::Limiter::new();
-    let r = g.apply(1200, max);
-    g.restore();
-    check(r.is_ok(), "commande GPU", format!("{r:?}, fréquence max {max} MHz"))?;
+    if let Some(max) = gpu::max_clock() {
+        let mut g = gpu::Limiter::new();
+        let mut r = Ok(());
+        for _ in 0..4 {
+            r = g.apply(max * 57 / 100, max);
+            thread::sleep(Duration::from_secs(1));
+        }
+        g.restore();
+        check(r.is_ok(), "commande GPU", format!("{r:?}, fréquence max {max} MHz"))?;
+    }
     writeln!(f, "{}", if fails == 0 { "TOUT EST BON" } else { "ECHECS" })?;
     Ok(fails)
 }
 
 pub fn trial(path: &str, limit: f64, seconds: u32) -> std::io::Result<i32> {
     let mut f = File::create(path)?;
-    let mut e = Engine::new(limit, false);
+    let mut e = Engine::new(Config { limit, ..Config::default() }, false);
     let show = |t: Option<f64>| t.map_or("--".into(), |t| format!("{t:.0}"));
     for i in 0..seconds {
         e.tick();
-        let line = writeln!(f, "{i}s CPU {} °C / {} %   GPU {} °C / plafond {} MHz {}",
+        let line = writeln!(f, "{i}s CPU {} °C / {} MHz   GPU {} °C / plafond {} MHz {}",
             show(e.cpu_temp), e.cpu.level, show(e.gpu_temp), e.gpu.level, e.error);
         if line.is_err() {
             break; // toujours passer par stop()

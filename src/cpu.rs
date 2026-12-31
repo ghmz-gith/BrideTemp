@@ -24,14 +24,44 @@ impl Sensor {
         Some(hottest as f64 / 10.0 - 273.15).filter(|t| *t > 5.0 && *t < 130.0)
     }
 }
+// ---------------------------------------------------------------- Fréquences du processeur
+/// Fréquence de base, donnée par Windows.
+pub fn base_clock() -> i32 {
+    use windows_sys::Win32::System::Registry::*;
+    let (mut mhz, mut size) = (0u32, 4u32);
+    let path = crate::ui::wide("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0");
+    let name = crate::ui::wide("~MHz");
+    // SAFETY : chaînes terminées par zéro, tampon de 4 octets dont la taille est transmise.
+    unsafe {
+        RegGetValueW(HKEY_LOCAL_MACHINE, path.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, null_mut(), (&raw mut mhz).cast(), &mut size)
+    };
+    if (500..=7000).contains(&mhz) { mhz as i32 } else { 2000 }
+}
+
+/// Turbo maximal annoncé par le processeur Intel (CPUID 16h), sinon une estimation.
+#[allow(unused_unsafe)] // selon la version de Rust, __cpuid est sûre ou non
+pub fn turbo_clock(base: i32) -> i32 {
+    use std::arch::x86_64::__cpuid;
+    // SAFETY : la feuille 16h n'est lue que si le processeur la déclare.
+    let mhz = unsafe { if __cpuid(0).eax >= 0x16 { (__cpuid(0x16).ebx & 0xFFFF) as i32 } else { 0 } };
+    if (base..=7000).contains(&mhz) { mhz } else { base * 3 / 2 }
+}
+
 // ---------------------------------------------------------------- Bridage
 const SUB: GUID = GUID::from_u128(0x54533251_82be_4824_96c1_47b60b740d00);
-const MAX_STATE: GUID = GUID::from_u128(0xbc5038f7_23e0_4960_96da_33abaf5935ec);
-/// Un état minimal à 100 % (mode Performance) annule tout plafond : il faut le baisser aussi.
-const MIN_STATE: GUID = GUID::from_u128(0x893dee8e_2bef_41e0_89c6_b55d0929964c);
+/// État maximal, état minimal, fréquence maximale (MHz, 0 = libre), mode du turbo (0 = coupé).
+const SETTINGS: [GUID; 4] = [
+    GUID::from_u128(0xbc5038f7_23e0_4960_96da_33abaf5935ec),
+    GUID::from_u128(0x893dee8e_2bef_41e0_89c6_b55d0929964c),
+    GUID::from_u128(0x75b0ae3f_bce0_45a7_8c89_c9611c25e100),
+    GUID::from_u128(0xbe337238_0d82_4146_a960_4f3749d470c7),
+];
+/// Réglage absent sur ce PC, ou non sauvegardé par la version 2 : on n'y touche pas.
+const UNKNOWN: u32 = u32::MAX;
+const TURBO_ON: u32 = 2;
 
-/// Max secteur, max batterie, min secteur, min batterie.
-pub type Values = [u32; 4];
+/// Pour chaque réglage : valeur sur secteur, puis sur batterie.
+pub type Values = [u32; 8];
 
 fn check(rc: u32) -> Result<(), u32> {
     if rc == 0 { Ok(()) } else { Err(rc) }
@@ -53,23 +83,67 @@ fn activate(s: &GUID) -> Result<(), u32> {
 }
 
 pub fn read(s: &GUID) -> Result<Values, u32> {
-    let mut v = [0; 4];
-    unsafe {
-        check(PowerReadACValueIndex(null_mut(), s, &SUB, &MAX_STATE, &mut v[0]))?;
-        check(PowerReadDCValueIndex(null_mut(), s, &SUB, &MAX_STATE, &mut v[1]))?;
-        check(PowerReadACValueIndex(null_mut(), s, &SUB, &MIN_STATE, &mut v[2]))?;
-        check(PowerReadDCValueIndex(null_mut(), s, &SUB, &MIN_STATE, &mut v[3]))?;
+    let mut v = [UNKNOWN; 8];
+    for (i, setting) in SETTINGS.iter().enumerate() {
+        let (mut ac, mut dc) = (0, 0);
+        let rc = unsafe {
+            check(PowerReadACValueIndex(null_mut(), s, &SUB, setting, &mut ac))
+                .and_then(|_| check(PowerReadDCValueIndex(null_mut(), s, &SUB, setting, &mut dc)))
+        };
+        match rc {
+            Ok(()) => (v[2 * i], v[2 * i + 1]) = (ac, dc),
+            Err(e) if i < 2 => return Err(e),
+            Err(_) => {} // réglage facultatif, absent sur certains PC
+        }
     }
     Ok(v)
 }
 
 fn write(s: &GUID, v: &Values) -> Result<(), u32> {
-    unsafe {
-        check(PowerWriteACValueIndex(null_mut(), s, &SUB, &MAX_STATE, v[0]))?;
-        check(PowerWriteDCValueIndex(null_mut(), s, &SUB, &MAX_STATE, v[1]))?;
-        check(PowerWriteACValueIndex(null_mut(), s, &SUB, &MIN_STATE, v[2]))?;
-        check(PowerWriteDCValueIndex(null_mut(), s, &SUB, &MIN_STATE, v[3]))
+    for (i, setting) in SETTINGS.iter().enumerate() {
+        unsafe {
+            if v[2 * i] != UNKNOWN {
+                check(PowerWriteACValueIndex(null_mut(), s, &SUB, setting, v[2 * i]))?;
+            }
+            if v[2 * i + 1] != UNKNOWN {
+                check(PowerWriteDCValueIndex(null_mut(), s, &SUB, setting, v[2 * i + 1]))?;
+            }
+        }
     }
+    Ok(())
+}
+
+/// Réglages voulus pour une fréquence autorisée, à partir des réglages d'origine.
+fn wanted(origin: &Values, mhz: i32, base: i32, turbo: i32) -> Values {
+    let boost = mhz > base;
+    let mut v = *origin;
+    // Le turbo exige 100 % ; en dessous de la fréquence de base, le plafond en MHz suffit.
+    let percent = if boost { 100 } else { 99 };
+    (v[0], v[1]) = if boost { (percent, percent) } else { (origin[0].min(percent), origin[1].min(percent)) };
+    // Un état minimal à 100 % (mode Performance) annule tout plafond : il faut le baisser aussi.
+    (v[2], v[3]) = (origin[2].min(5), origin[3].min(5));
+    let cap = if mhz >= turbo { 0 } else { mhz as u32 };
+    if origin[4] == UNKNOWN {
+        // Pas de plafond en MHz sur ce PC : on revient au pourcentage de la fréquence de base.
+        let percent = (mhz * 100 / base).clamp(5, 99) as u32;
+        if !boost {
+            (v[0], v[1]) = (origin[0].min(percent), origin[1].min(percent));
+        }
+    } else {
+        for i in [4, 5] {
+            v[i] = match (origin[i], cap) {
+                (0 | UNKNOWN, c) => c,
+                (o, 0) => o,
+                (o, c) => o.min(c),
+            };
+        }
+    }
+    for i in [6, 7] {
+        if origin[i] != UNKNOWN {
+            v[i] = if !boost { 0 } else if origin[i] == 0 { TURBO_ON } else { origin[i] };
+        }
+    }
+    v
 }
 
 fn key(g: &GUID) -> u128 {
@@ -77,16 +151,19 @@ fn key(g: &GUID) -> u128 {
 }
 
 fn state_file() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("BrideTemp").join("reglages-origine.txt"))
+    Some(crate::config::folder()?.join("reglages-origine.txt"))
 }
 
-/// Une ligne par mode d'alimentation : "guid max_ac max_dc min_ac min_dc".
+/// Une ligne par mode d'alimentation : "guid", puis les 8 valeurs. La version 2 n'en écrivait que 4.
 fn parse(text: &str) -> Vec<(u128, Values)> {
     text.lines()
         .filter_map(|line| {
             let mut parts = line.split_whitespace();
             let id = u128::from_str_radix(&parts.next()?.replace('-', ""), 16).ok()?;
-            let v: Vec<u32> = parts.map_while(|p| p.parse().ok()).collect();
+            let mut v: Vec<u32> = parts.map_while(|p| p.parse().ok()).collect();
+            if v.len() == 4 {
+                v.resize(8, UNKNOWN);
+            }
             Some((id, v.try_into().ok()?))
         })
         .collect()
@@ -97,7 +174,8 @@ fn format(saved: &[(u128, Values)]) -> String {
         .iter()
         .map(|(id, v)| {
             let h = format!("{id:032x}");
-            format!("{}-{}-{}-{}-{} {} {} {} {}\n", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..], v[0], v[1], v[2], v[3])
+            let values: Vec<String> = v.iter().map(u32::to_string).collect();
+            format!("{}-{}-{}-{}-{} {}\n", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..], values.join(" "))
         })
         .collect()
 }
@@ -105,12 +183,26 @@ fn format(saved: &[(u128, Values)]) -> String {
 /// Réglages d'origine, écrits sur disque AVANT toute modification (reprise après un arrêt brutal).
 pub struct Limiter {
     saved: Vec<(u128, Values)>,
+    base: i32,
+    turbo: i32,
 }
 
 impl Limiter {
     pub fn load() -> Self {
         let text = state_file().and_then(|p| fs::read_to_string(p).ok()).unwrap_or_default();
-        Self { saved: parse(&text) }
+        let mut saved = parse(&text);
+        // Sauvegarde de la version 2 : elle ne touchait ni aux MHz ni au turbo, on les lit maintenant.
+        for (id, v) in &mut saved {
+            if let Ok(now) = read(&GUID::from_u128(*id)) {
+                for i in 4..8 {
+                    if v[i] == UNKNOWN {
+                        v[i] = now[i];
+                    }
+                }
+            }
+        }
+        let base = base_clock();
+        Self { saved, base, turbo: turbo_clock(base) }
     }
 
     fn save(&self) -> std::io::Result<()> {
@@ -120,7 +212,7 @@ impl Limiter {
     }
 
     /// N'écrit que si nécessaire ; suit aussi un changement de mode (Armoury Crate, etc.).
-    pub fn apply(&mut self, percent: i32) -> Result<(), u32> {
+    pub fn apply(&mut self, mhz: i32) -> Result<(), u32> {
         let scheme = active()?;
         let now = read(&scheme)?;
         let id = key(&scheme);
@@ -135,8 +227,8 @@ impl Limiter {
                 now
             }
         };
-        let p = percent as u32;
-        let want = [o[0].min(p), o[1].min(p), o[2].min(5), o[3].min(5)];
+        // Par pas de 100 MHz : chaque écriture demande à Windows de recharger le mode d'alimentation.
+        let want = wanted(&o, if mhz >= self.turbo { mhz } else { mhz / 100 * 100 }, self.base, self.turbo);
         if now == want {
             return Ok(());
         }
@@ -170,10 +262,31 @@ mod tests {
 
     #[test]
     fn sauvegarde_relue_a_l_identique() {
-        let s = vec![(0x27fa6203_3987_4dcc_918d_748559d549ec, [99, 99, 100, 5]), (1, [100, 80, 5, 5])];
-        assert!(format(&s).starts_with("27fa6203-3987-4dcc-918d-748559d549ec 99 99 100 5\n"));
+        let s = vec![(0x27fa6203_3987_4dcc_918d_748559d549ec, [99, 99, 100, 5, 0, 0, 2, 0]), (1, [100, 80, 5, 5, 0, 0, 1, 1])];
+        assert!(format(&s).starts_with("27fa6203-3987-4dcc-918d-748559d549ec 99 99 100 5 0 0 2 0\n"));
         assert_eq!(parse(&format(&s)), s);
         assert_eq!(key(&GUID::from_u128(s[0].0)), s[0].0);
         assert!(parse("abc 1 2\nn'importe quoi").is_empty());
+    }
+
+    #[test]
+    fn sauvegarde_de_la_version_2_acceptee() {
+        let v = parse("27fa6203-3987-4dcc-918d-748559d549ec 99 99 100 5\n")[0].1;
+        assert_eq!(v, [99, 99, 100, 5, UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN]);
+    }
+
+    #[test]
+    fn turbo_seulement_au_dessus_de_la_base() {
+        let origin = [99, 99, 100, 5, 0, 0, 0, 0];
+        assert_eq!(wanted(&origin, 2300, 2300, 5100), [99, 99, 5, 5, 2300, 2300, 0, 0]);
+        assert_eq!(wanted(&origin, 3900, 2300, 5100), [100, 100, 5, 5, 3900, 3900, TURBO_ON, TURBO_ON]);
+        assert_eq!(wanted(&origin, 5100, 2300, 5100), [100, 100, 5, 5, 0, 0, TURBO_ON, TURBO_ON]);
+    }
+
+    #[test]
+    fn sans_plafond_en_mhz_on_garde_le_pourcentage() {
+        let origin = [100, 100, 5, 5, UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN];
+        assert_eq!(wanted(&origin, 1150, 2300, 5100)[..2], [50, 50]);
+        assert_eq!(wanted(&origin, 1150, 2300, 5100)[4..], origin[4..]);
     }
 }

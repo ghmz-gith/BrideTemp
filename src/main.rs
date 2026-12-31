@@ -1,11 +1,13 @@
-//! BrideTemp : bride le CPU et le GPU NVIDIA pour les garder sous 82 °C.
+//! BrideTemp : garde le CPU et le GPU NVIDIA sous une température choisie (82 °C par défaut).
 //! Les réglages d'origine sont rendus à la fermeture.
 #![windows_subsystem = "windows"]
 
 mod autostart;
+mod config;
 mod cpu;
 mod engine;
 mod extras;
+mod game;
 mod gpu;
 mod hardware_test;
 mod perf;
@@ -24,7 +26,8 @@ fn main() {
 
 fn run(args: &[&str]) -> i32 {
     match args {
-        ["--gpu", mhz] => return mhz.parse().map_or(999, gpu::nvml_helper),
+        ["--gpu"] => return gpu::helper(),
+        ["--gpu-max"] => return gpu::max_clock_code(),
         ["--test", file, "--lecture"] => return hardware_test::self_test(file, true).unwrap_or(1),
         ["--lecture"] => return ui::run(false, true), // affiche sans rien modifier
         _ => {}
@@ -44,7 +47,7 @@ fn run(args: &[&str]) -> i32 {
     match args {
         ["--test", file] => hardware_test::self_test(file, false).unwrap_or(1),
         ["--essai", file, limit, seconds] => match (limit.parse::<f64>(), seconds.parse()) {
-            (Ok(l), Ok(s)) => hardware_test::trial(file, l.min(regulator::LIMIT), s).unwrap_or(1),
+            (Ok(l), Ok(s)) => hardware_test::trial(file, l.min(config::load().limit), s).unwrap_or(1),
             _ => 1,
         },
         _ => ui::run(args.first() == Some(&"--reduit"), false),

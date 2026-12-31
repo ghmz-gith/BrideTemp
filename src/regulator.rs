@@ -1,46 +1,86 @@
-//! Régulation : transforme une température en niveau de bridage.
+//! Régulation : transforme une température en fréquence autorisée, sans à-coups.
+//!
+//! La version 2 tombait d'un coup au minimum puis remontait en 70 s : le jeu saccadait.
+//! Ici la fréquence glisse vers une température cible, un peu sous la limite.
 
 pub const LIMIT: f64 = 82.0;
 
+/// Écart entre la limite et la température visée.
+const MARGIN: f64 = 3.0;
+/// Part de la plage de fréquences, par °C de hausse en une seconde.
+const KP: f64 = 0.03;
+/// Part de la plage de fréquences, par °C d'écart et par seconde.
+const KI: f64 = 0.006;
+const MAX_UP: f64 = 0.03;
+const MAX_DOWN: f64 = 0.06;
+/// Baisse permise quand la limite sera atteinte dans quelques secondes.
+const FAST_DOWN: f64 = 0.3;
+const LOOK_AHEAD: f64 = 3.0;
+
+/// Bornes du moment, en MHz : elles changent entre le bureau et le jeu.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Range {
+    /// Fréquence en dessous de laquelle on ne descend pas, sauf si la limite est atteinte.
+    pub floor: i32,
+    pub ceiling: i32,
+}
+
 pub struct Regulator {
+    /// Fréquence autorisée, en MHz.
     pub level: i32,
     pub max: i32,
     min: i32,
     safe: i32,
-    step: i32,
     limit: f64,
-    cool: u32,
+    exact: f64,
+    smooth: Option<f64>,
+    last: Option<f64>,
 }
 
 impl Regulator {
-    pub fn new(min: i32, max: i32, safe: i32, step: i32, limit: f64) -> Self {
-        Self { level: max, max, min, safe: safe.min(max), step, limit, cool: 0 }
+    /// `safe` : fréquence prudente quand le capteur ne répond plus.
+    pub fn new(min: i32, max: i32, safe: i32, limit: f64) -> Self {
+        Self { level: max, max, min, safe: safe.clamp(min, max), limit, exact: max as f64, smooth: None, last: None }
     }
 
-    /// Réduit dès -5 °C sous la limite, bridage minimum à -2 °C, relâche doucement sous -9 °C.
-    /// `None` : capteur illisible, on se met à un niveau prudent.
-    pub fn update(&mut self, temp: Option<f64>) -> i32 {
+    /// Un pas par seconde.
+    pub fn update(&mut self, temp: Option<f64>, range: Range) -> i32 {
+        let (min, max) = (self.min as f64, self.max as f64);
+        let ceiling = (range.ceiling as f64).clamp(min, max);
+        let floor = (range.floor as f64).clamp(min, ceiling);
+        self.exact = self.exact.min(ceiling);
         let Some(t) = temp else {
-            self.cool = 0;
-            self.level = self.level.min(self.safe);
-            return self.level;
+            (self.smooth, self.last) = (None, None);
+            self.exact = self.exact.min(self.safe as f64);
+            return self.round();
         };
-        let target = self.limit - 5.0;
-        if t < self.limit - 9.0 {
-            self.cool += 1;
-            if self.cool >= 3 {
-                self.level += self.step;
-                self.cool = 0;
-            }
-        } else {
-            self.cool = 0;
-            if t >= self.limit - 2.0 {
-                self.level = self.min;
-            } else if t > target {
-                self.level -= ((t - target) * 2.0).ceil() as i32 * self.step;
-            }
+        let old = self.smooth.unwrap_or(t);
+        let smooth = old + 0.5 * (t - old);
+        self.smooth = Some(smooth);
+
+        // Le capteur grimpe vite au début d'une scène chargée : on freine avant d'arriver à la limite.
+        let predicted = t + LOOK_AHEAD * (t - self.last.replace(t).unwrap_or(t)).max(0.0);
+
+        let gap = self.limit - MARGIN - smooth;
+        let mut change = (KI * gap - KP * (smooth - old)).clamp(-MAX_DOWN, MAX_UP);
+        if t >= self.limit {
+            change = change.min(-0.15).min(-(0.04 * (predicted - self.limit + 2.0)).min(FAST_DOWN));
+        } else if predicted >= self.limit - 1.0 {
+            change = change.min(-(0.04 * (predicted - self.limit + 2.0)).min(FAST_DOWN));
         }
-        self.level = self.level.clamp(self.min, self.max);
+        if t < self.limit && self.exact >= floor {
+            self.exact = (self.exact + change * (max - min)).clamp(floor, ceiling);
+        } else {
+            // La limite passe avant le confort de jeu. Même ici, on cherche l'équilibre par petits pas :
+            // tomber au minimum d'un coup figerait l'image.
+            let slowest = if t >= self.limit + 3.0 { MAX_DOWN } else { MAX_DOWN / 2.0 };
+            self.exact = (self.exact + change.max(-slowest) * (max - min)).clamp(min, ceiling);
+        }
+        self.round()
+    }
+
+    fn round(&mut self) -> i32 {
+        self.level = self.exact.round() as i32;
         self.level
     }
 }
@@ -49,43 +89,163 @@ impl Regulator {
 mod tests {
     use super::*;
 
+    const DESKTOP: Range = Range { floor: 800, ceiling: 2300 };
+    const GAME: Range = Range { floor: 1900, ceiling: 5100 };
+
     fn cpu() -> Regulator {
-        Regulator::new(30, 99, 60, 3, LIMIT)
+        Regulator::new(800, 5100, 1500, LIMIT)
+    }
+
+    /// PC portable simplifié : la chaleur monte plus vite que la fréquence.
+    /// `load(i)` : température d'équilibre à pleine vitesse pendant la seconde i, en °C.
+    fn play(range: Range, seconds: usize, load: impl Fn(usize) -> f64) -> Vec<(f64, i32)> {
+        let mut r = cpu();
+        r.update(Some(55.0), DESKTOP); // le jeu se lance depuis le bureau
+        let mut t = 55.0;
+        (0..seconds)
+            .map(|i| {
+                let f = r.level as f64 / 5100.0;
+                // Un processeur limite lui-même sa puissance : l'équilibre ne dépasse pas 150 °C ici.
+                t += ((40.0 + (load(i) - 40.0) * f.powf(1.6)).min(150.0) - t) * 0.08;
+                (t, r.update(Some(t), range))
+            })
+            .collect()
+    }
+
+    fn hottest(run: &[(f64, i32)]) -> f64 {
+        run.iter().map(|x| x.0).fold(0.0, f64::max)
     }
 
     #[test]
-    fn froid_aucun_bridage() {
+    fn froid_tout_le_turbo_en_jeu() {
         let mut r = cpu();
+        for _ in 0..60 {
+            r.update(Some(60.0), GAME);
+        }
+        assert_eq!(r.level, 5100);
+    }
+
+    #[test]
+    fn bureau_sans_turbo() {
+        assert_eq!(cpu().update(Some(50.0), DESKTOP), 2300);
+    }
+
+    #[test]
+    fn baisse_douce_quand_la_chaleur_monte_normalement() {
+        let mut r = cpu();
+        let mut before = r.level;
+        for t in [74.0, 75.0, 76.0, 77.0, 78.0, 79.0, 80.0, 80.0, 79.0] {
+            let now = r.update(Some(t), GAME);
+            assert!(before - now <= (5100 - 800) * 12 / 100, "{before} -> {now}");
+            before = now;
+        }
+    }
+
+    #[test]
+    fn pic_soudain_sans_passer_sous_le_plancher() {
+        // Le freinage est fort, mais le jeu garde toujours de quoi afficher ses images.
+        let mut r = cpu();
+        for t in [60.0, 68.0, 76.0, 81.0, 81.9, 81.9, 81.9, 81.9] {
+            assert!(r.update(Some(t), GAME) >= GAME.floor);
+        }
+    }
+
+    #[test]
+    fn jeu_stable_sous_la_limite_et_sans_yoyo() {
+        // Charge lourde, avec une scène plus chargée toutes les 47 s.
+        let run = play(GAME, 900, |i| if i % 47 < 5 { 165.0 } else { 150.0 });
+        assert!(hottest(&run) < LIMIT, "{:.1}", hottest(&run));
+        let steady = &run[300..];
+        let (low, high) = steady.iter().fold((i32::MAX, 0), |(l, h), x| (l.min(x.1), h.max(x.1)));
+        assert!(high - low < 900, "{low} à {high} MHz");
+        let mean = steady.iter().map(|x| x.0).sum::<f64>() / steady.len() as f64;
+        assert!((77.0..81.0).contains(&mean), "{mean:.1} °C");
+    }
+
+    #[test]
+    fn menu_puis_grosse_bagarre() {
+        // Cinq minutes au frais, donc plein turbo, puis charge maximale d'un coup.
+        let run = play(GAME, 900, |i| if i < 300 { 70.0 } else { 150.0 });
+        assert_eq!(run[299].1, 5100);
+        assert!(hottest(&run) < LIMIT, "{:.1}", hottest(&run));
+        assert!(run.iter().all(|(_, mhz)| *mhz >= GAME.floor));
+    }
+
+    #[test]
+    fn la_limite_passe_avant_le_plancher_de_jeu() {
+        let mut r = cpu();
+        for _ in 0..60 {
+            r.update(Some(83.0), GAME);
+        }
+        assert_eq!(r.level, 800);
         for _ in 0..20 {
-            r.update(Some(60.0));
+            r.update(Some(72.0), GAME);
         }
-        assert_eq!(r.level, 99);
+        assert!(r.level >= GAME.floor, "{}", r.level);
     }
 
     #[test]
-    fn reduction_puis_urgence_puis_relachement() {
-        let mut r = cpu();
-        assert_eq!(r.update(Some(78.0)), 93);
-        assert_eq!(r.update(Some(80.0)), 30);
-        for _ in 0..3 {
-            r.update(Some(70.0));
-        }
-        assert_eq!(r.level, 33);
+    fn pc_trop_chaud_meme_au_plancher_sans_yoyo() {
+        // À 1 900 MHz ce PC dépasserait 82 °C : il faut descendre plus bas, mais sans effondrement.
+        let run = play(GAME, 900, |_| 260.0);
+        let steady = &run[200..];
+        let (low, high) = steady.iter().fold((i32::MAX, 0), |(l, h), x| (l.min(x.1), h.max(x.1)));
+        assert!(high - low < 150, "{low} à {high} MHz");
+        assert!(run.iter().all(|x| x.1 > 1200), "{:?}", run.iter().map(|x| x.1).min());
+        assert!(hottest(steady) < LIMIT, "{:.1}", hottest(steady));
+        assert!(hottest(&run) < LIMIT + 3.0, "{:.1}", hottest(&run));
     }
 
     #[test]
-    fn capteur_perdu_niveau_prudent() {
-        assert_eq!(cpu().update(None), 60);
+    fn capteur_perdu_frequence_prudente() {
+        assert_eq!(cpu().update(None, GAME), 1500);
+    }
+
+    /// Version 2, gardée ici seulement pour comparer : un pourcentage de la fréquence de base.
+    fn version_2(level: &mut i32, cool: &mut u32, t: f64) {
+        if t < LIMIT - 9.0 {
+            *cool += 1;
+            if *cool >= 3 {
+                (*level, *cool) = (*level + 3, 0);
+            }
+        } else {
+            *cool = 0;
+            if t >= LIMIT - 2.0 {
+                *level = 30;
+            } else if t > LIMIT - 5.0 {
+                *level -= ((t - LIMIT + 5.0) * 2.0).ceil() as i32 * 3;
+            }
+        }
+        *level = (*level).clamp(30, 99);
+    }
+
+    /// Le défaut de la version 2 : une seule seconde à 81 °C, dans une partie stable à 72 °C.
+    /// "cargo test pic_d_une_seconde -- --nocapture" affiche le CSV du graphique.
+    #[test]
+    fn pic_d_une_seconde() {
+        let temp = |i: usize| if i == 10 { 81.0 } else { 72.0 };
+        let mut new = cpu();
+        new.update(Some(72.0), Range { floor: GAME.floor, ceiling: 2300 });
+        let (mut level, mut cool) = (99, 0);
+        let (mut old_slow, mut new_slow) = (0, 0);
+        println!("second,temp,v2_mhz,v3_mhz");
+        for i in 0..100 {
+            version_2(&mut level, &mut cool, temp(i));
+            // Même plafond pour les deux : la version 2 n'autorisait pas le turbo.
+            let (old, now) = (level * 2300 / 100, new.update(Some(temp(i)), Range { floor: GAME.floor, ceiling: 2300 }));
+            println!("{i},{},{old},{now}", temp(i));
+            old_slow += (old < 1800) as i32;
+            new_slow += (now < 1800) as i32;
+        }
+        assert!(old_slow > 40, "{old_slow}");
+        assert_eq!(new_slow, 0);
     }
 
     #[test]
-    fn simulation_reste_sous_la_limite() {
-        // Sans bridage, ce modèle thermique monterait à 105 °C.
-        let (mut r, mut t) = (cpu(), 50.0);
-        for _ in 0..600 {
-            t += (30.0 + 75.0 * r.level as f64 / 99.0 - t) * 0.08;
-            r.update(Some(t));
-            assert!(t < LIMIT, "{t}");
-        }
+    fn longue_partie_chaude_apres_un_menu_au_frais() {
+        let run = play(GAME, 900, |i| if i < 60 { 70.0 } else if i % 90 < 8 { 230.0 } else { 200.0 });
+        assert!(hottest(&run) < LIMIT + 3.0, "{:.1}", hottest(&run));
+        assert!(run[90..].iter().all(|x| x.0 < LIMIT), "{:.1}", hottest(&run[90..]));
+        assert!(run.iter().all(|x| x.1 > 1500), "{:?}", run.iter().map(|x| x.1).min());
     }
 }

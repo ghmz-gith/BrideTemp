@@ -1,5 +1,6 @@
 //! Boucle de contrôle : une lecture et un ajustement par seconde.
-use crate::{cpu, extras::{self, SsdTemp}, gpu, regulator::Regulator};
+use crate::{config::{self, Config}, cpu, extras::{self, SsdTemp}, game, gpu, regulator::{Range, Regulator}};
+use std::{fs::File, io::Write};
 
 const SSD_PERIOD: u32 = 10; // secondes : un SSD chauffe lentement
 
@@ -13,6 +14,11 @@ pub struct Engine {
     battery_sensor: extras::Battery,
     ticks: u32,
     read_only: bool,
+    pub config: Config,
+    detector: game::Detector,
+    log: Option<File>,
+    base: i32,
+    pub gpu_present: bool,
     pub ssd: Option<SsdTemp>,
     pub ssd_peak: f64,
     pub cpu_watts: Option<f64>,
@@ -28,8 +34,19 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn new(limit: f64, read_only: bool) -> Self {
+    pub fn new(config: Config, read_only: bool) -> Self {
+        let base = cpu::base_clock();
+        let turbo = cpu::turbo_clock(base);
+        let gpu_max = gpu::max_clock();
+        let max = gpu_max.unwrap_or(2100);
+        let limit = config.limit;
+        let log = config.log.then(open_log).flatten();
         Self {
+            detector: game::Detector::default(),
+            log,
+            base,
+            gpu_present: gpu_max.is_some(),
+            config,
             cpu_sensor: cpu::Sensor::new(),
             gpu_sensor: gpu::Sensor::new(),
             cpu_limiter: cpu::Limiter::load(),
@@ -44,10 +61,9 @@ impl Engine {
             cpu_watts: None,
             memory: None,
             battery: None,
-            // 99 % : le turbo Intel, cause des pics brutaux, reste coupé.
-            cpu: Regulator::new(30, 99, 60, 3, limit),
-            // La RTX 2070 Super ne descend pas sous ~1065 MHz en charge.
-            gpu: Regulator::new(1050, gpu::max_clock(), 1200, 45, limit),
+            cpu: Regulator::new(base * 35 / 100, turbo, base * 60 / 100, limit),
+            // En charge, une carte descend rarement sous la moitié de sa fréquence maximale.
+            gpu: Regulator::new(max / 2, max, max * 57 / 100, limit),
             cpu_temp: None,
             gpu_temp: None,
             cpu_peak: 0.0,
@@ -63,6 +79,21 @@ impl Engine {
         self.battery = self.battery_sensor.describe();
     }
 
+    pub fn gaming(&self) -> bool {
+        self.detector.active
+    }
+
+    /// Bureau : pas de turbo, le PC reste frais et silencieux. Jeu : turbo tant que c'est froid,
+    /// et des planchers assez hauts pour que l'image ne se fige pas.
+    fn ranges(&self) -> (Range, Range) {
+        let (base, turbo, gpu) = (self.base, self.cpu.max, self.gpu.max);
+        if self.gaming() {
+            (Range { floor: base * 80 / 100, ceiling: turbo }, Range { floor: gpu * 62 / 100, ceiling: gpu })
+        } else {
+            (Range { floor: base * 50 / 100, ceiling: base }, Range { floor: gpu / 2, ceiling: gpu })
+        }
+    }
+
     pub fn tick(&mut self) {
         if self.ticks % SSD_PERIOD == 0 {
             self.ssd = self.ssd_sensor.read();
@@ -73,25 +104,44 @@ impl Engine {
         self.gpu_temp = self.gpu_sensor.read();
         self.cpu_peak = self.cpu_peak.max(self.cpu_temp.unwrap_or(0.0));
         self.gpu_peak = self.gpu_peak.max(self.gpu_temp.unwrap_or(0.0));
-        let (percent, mhz) = (self.cpu.update(self.cpu_temp), self.gpu.update(self.gpu_temp));
+        if self.config.game_mode {
+            self.detector.update(game::full_screen());
+        }
+        let (cpu_range, gpu_range) = self.ranges();
+        let cpu_mhz = self.cpu.update(self.cpu_temp, cpu_range);
+        let gpu_mhz = self.gpu.update(self.gpu_temp, gpu_range);
+        self.write_log();
 
         self.error.clear();
         if self.cpu_temp.is_none() {
             self.error += "Capteur CPU illisible : bridage prudent. ";
         }
-        if self.gpu_temp.is_none() {
+        if self.gpu_present && self.gpu_temp.is_none() {
             self.error += "GPU NVIDIA illisible. ";
         }
         if self.read_only {
             return;
         }
-        if let Err(rc) = self.cpu_limiter.apply(percent) {
+        if let Err(rc) = self.cpu_limiter.apply(cpu_mhz) {
             self.error += &format!("Bridage CPU : erreur {rc}. ");
         }
-        match self.gpu_limiter.apply(mhz, self.gpu.max) {
+        if !self.gpu_present {
+            return;
+        }
+        match self.gpu_limiter.apply(gpu_mhz, self.gpu.max) {
             Err(gpu::NEED_ADMIN) => self.error += "Bridage GPU : lancer en administrateur.",
             Err(rc) => self.error += &format!("Bridage GPU : erreur {rc}."),
             Ok(()) => {}
+        }
+    }
+
+    fn write_log(&mut self) {
+        let Some(f) = &mut self.log else { return };
+        let show = |t: Option<f64>| t.map_or(String::new(), |t| format!("{t:.1}"));
+        let line = writeln!(f, "{},{},{},{},{},{}", self.ticks, show(self.cpu_temp), self.cpu.level,
+            show(self.gpu_temp), self.gpu.level, self.detector.active as u8);
+        if line.is_err() {
+            self.log = None; // disque plein : on continue sans journal
         }
     }
 
@@ -102,4 +152,12 @@ impl Engine {
         self.cpu_limiter.restore();
         self.gpu_limiter.restore();
     }
+}
+
+fn open_log() -> Option<File> {
+    let folder = config::folder()?;
+    std::fs::create_dir_all(&folder).ok()?;
+    let mut f = File::create(folder.join("journal.csv")).ok()?;
+    writeln!(f, "second,cpu_temp,cpu_mhz,gpu_temp,gpu_mhz,game").ok()?;
+    Some(f)
 }
