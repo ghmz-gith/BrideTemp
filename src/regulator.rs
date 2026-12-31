@@ -16,6 +16,10 @@ const MAX_DOWN: f64 = 0.06;
 /// Baisse permise quand la limite sera atteinte dans quelques secondes.
 const FAST_DOWN: f64 = 0.3;
 const LOOK_AHEAD: f64 = 3.0;
+/// Après un dépassement, on reste sous la fréquence en cause, puis on la retente environ 10 min plus tard.
+/// Mesuré en jeu sur un i7-10875H : au-delà de 3,4 GHz, +20 °C en une seconde, que rien ne peut anticiper.
+const STEP_BACK: f64 = 0.05;
+const FORGET: f64 = STEP_BACK / 600.0;
 
 /// Bornes du moment, en MHz : elles changent entre le bureau et le jeu.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,19 +39,25 @@ pub struct Regulator {
     exact: f64,
     smooth: Option<f64>,
     last: Option<f64>,
+    learned: f64,
 }
 
 impl Regulator {
     /// `safe` : fréquence prudente quand le capteur ne répond plus.
     pub fn new(min: i32, max: i32, safe: i32, limit: f64) -> Self {
-        Self { level: max, max, min, safe: safe.clamp(min, max), limit, exact: max as f64, smooth: None, last: None }
+        Self { level: max, max, min, safe: safe.clamp(min, max), limit, exact: max as f64, smooth: None, last: None, learned: max as f64 }
     }
 
     /// Un pas par seconde.
     pub fn update(&mut self, temp: Option<f64>, range: Range) -> i32 {
         let (min, max) = (self.min as f64, self.max as f64);
-        let ceiling = (range.ceiling as f64).clamp(min, max);
-        let floor = (range.floor as f64).clamp(min, ceiling);
+        let floor = (range.floor as f64).clamp(min, max);
+        self.learned = (self.learned + FORGET * (max - min)).min(max);
+        if temp.is_some_and(|t| t >= self.limit) && self.last.is_some_and(|t| t < self.limit) {
+            self.learned = self.learned.min(self.exact - STEP_BACK * (max - min)).max(floor);
+        }
+        let ceiling = (range.ceiling as f64).min(self.learned).clamp(min, max);
+        let floor = floor.min(ceiling);
         self.exact = self.exact.min(ceiling);
         let Some(t) = temp else {
             (self.smooth, self.last) = (None, None);
@@ -247,5 +257,22 @@ mod tests {
         assert!(hottest(&run) < LIMIT + 3.0, "{:.1}", hottest(&run));
         assert!(run[90..].iter().all(|x| x.0 < LIMIT), "{:.1}", hottest(&run[90..]));
         assert!(run.iter().all(|x| x.1 > 1500), "{:?}", run.iter().map(|x| x.1).min());
+    }
+
+    #[test]
+    fn retient_la_frequence_qui_fait_bondir_la_temperature() {
+        // Relevé dans une vraie partie : 72 °C jusqu'à 3,4 GHz, puis 91 °C et 95 °C.
+        let mut r = cpu();
+        r.update(Some(55.0), DESKTOP);
+        let mut spikes = 0;
+        let mut t = 72.0;
+        for _ in 0..1000 {
+            let before = t;
+            let mhz = r.update(Some(t), GAME);
+            t = if mhz < 3400 { 72.0 } else if before < 80.0 { 91.0 } else { 95.0 };
+            spikes += (t >= LIMIT && before < LIMIT) as i32;
+        }
+        assert!(spikes <= 3, "{spikes}"); // 45 dans la vraie partie, sans cette mémoire
+        assert!(r.level > 3000, "{}", r.level);
     }
 }

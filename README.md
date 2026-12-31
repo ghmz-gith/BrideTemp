@@ -1,6 +1,6 @@
 # BrideTemp
 
-**Keeps a gaming laptop under 82 °C without freezing your game.**
+**Keeps a gaming laptop around 82 °C or below, without crushing your CPU in the middle of a game.**
 
 BrideTemp is a small native Windows app written in Rust. It watches the CPU and GPU temperatures and gently lowers their clocks when they get too hot. When you close it, your original settings come back.
 
@@ -15,7 +15,8 @@ BrideTemp is a small native Windows app written in Rust. It watches the CPU and 
 
 - **Smooth throttling.** It aims for 79 °C and adjusts the clocks in small steps, instead of jumping between full speed and minimum speed.
 - **Automatic game mode.** When a full-screen app is in front, CPU turbo is allowed as long as the CPU is cool enough, and the clocks get a higher floor.
-- **The limit comes first.** At 82 °C it keeps lowering the clocks, even below the game floor.
+- **The limit comes first.** At 82 °C it keeps lowering the clocks, even below the game floor. Turbo can still cause spikes of a second or two above the limit.
+- **It learns.** After a spike, it stays below the clock that caused it, and only tries again about 10 minutes later.
 - **Hands off your game.** It only reads the size, style and type of the front window. It never opens, reads or changes the game process.
 - **Small.** One file of about 0.4 MB. No installer, no driver, no network access.
 
@@ -138,6 +139,7 @@ $env:BRIDETEMP_NIVEAU='asInvoker'; cargo test
 
 - Tested on a single laptop. The simulations in the tests are simplified.
 - No before/after frame rate measurement yet.
+- In a real League of Legends game, version 3.0.0 averaged 72 °C but had 45 short spikes, up to 95 °C, when turbo went above 3.4 GHz. Version 3.1.0 adds the "it learns" rule to fix this. It has not been measured in a game yet.
 - Anti-cheat vendors have not reviewed it. Use it at your own risk.
 
 ## License
