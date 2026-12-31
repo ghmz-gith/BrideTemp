@@ -22,6 +22,21 @@ BrideTemp is a small native Windows app written in Rust. It watches the CPU and 
 - **English and French.** Switch with one click.
 - **Small.** One file of about 0.5 MB. No installer, no driver, no network access.
 
+## Measured in a real game
+
+League of Legends against bots, same champion, maximum graphics, no frame rate cap, on the laptop below. The first 3 minutes are left out, then about 14 minutes are counted.
+
+| | Without BrideTemp | With BrideTemp 3.6.0 |
+|---|---|---|
+| **Average CPU temperature** | 94.5 °C | **66 °C** |
+| **Highest CPU temperature** | 95.1 °C | 87.1 °C (1 second above 82 °C) |
+| **Average GPU temperature** | 59 °C | **48.6 °C** |
+| **Average frame rate** | **188 FPS** | 144 FPS |
+| **1 % low** | **118 FPS** | 81 FPS |
+| **Frames slower than 50 ms** | 0 | 0 |
+
+So it costs about a quarter of the frame rate, for a CPU about 28 °C cooler. This is one game of each, on one laptop: expect different numbers on yours.
+
 ## Compatibility
 
 | | Supported | Not supported |
@@ -148,8 +163,7 @@ $env:BRIDETEMP_NIVEAU='asInvoker'; cargo test
 ## Limits
 
 - Tested on a single laptop. The simulations in the tests are simplified.
-- No before/after comparison with version 2 yet.
-- Two real League of Legends games were measured while building version 3. Version 3.0.0 gave 122 FPS on average, with small stutters and short spikes up to 95 °C. Version 3.3.0 stayed cool (66 °C at most) but gave only 96 FPS, because one spike on the desktop held the clock down for the whole game. Version 3.4.0 fixes that. It passes the tests, but has not been measured in a game yet.
+- Only one game was measured with and without the app. Early versions 3.0.0 and 3.3.0 stuttered in the same game (92 to 119 FPS, 6 to 10 slow frames per minute). Use 3.6.0 or later.
 - Anti-cheat vendors have not reviewed it. Use it at your own risk.
 
 ## License
