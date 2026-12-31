@@ -61,6 +61,14 @@ League of Legends against bots, same champion, maximum graphics, no frame rate c
 | **1 % low** | **118 FPS** | 81 FPS |
 | **Frames slower than 50 ms** | 0 | 0 |
 
+![CPU temperature with and without BrideTemp](docs/temperature.svg)
+
+The few blue spikes are turbo bursts. BrideTemp brings each one back down right away.
+
+![Frame rate with and without BrideTemp](docs/fps.svg)
+
+**Check it yourself:** the [second-by-second data](docs/data/league-of-legends.csv) is in the repository.
+
 So it costs about a quarter of the frame rate, for a CPU about 28 °C cooler. This is one game of each, on one laptop: expect different numbers on yours. Later versions use the same throttling logic.
 
 ## Compatibility
@@ -117,7 +125,9 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 Start your game in **full screen** or **borderless**. Game mode turns on after 3 seconds and stays on for 15 seconds after you leave, so a quick Alt+Tab does not turn it off.
 
-**Need a reminder?** Click **How it works** in the window for a short explanation.
+**Need a reminder?** Click **How it works** in the window for a short explanation:
+
+![How it works window](docs/how-it-works.png)
 
 Closing the window only hides it next to the clock. Double-click the BT icon to bring it back.
 
@@ -166,7 +176,11 @@ These are upper limits: BrideTemp aims 3 °C below them. The window title shows 
 
 ### No CPU temperature
 
-Some PCs do not give their CPU temperature to Windows. BrideTemp can then read it from **Core Temp**, a small separate app, free for personal use:
+Some PCs do not give their CPU temperature to Windows. BrideTemp then shows this message:
+
+![BrideTemp without a CPU temperature](docs/no-cpu-temperature.png)
+
+It can read the temperature from **Core Temp**, a small separate app, free for personal use:
 
 1. Download it from the [official site](https://www.alcpu.com/CoreTemp/). The ZIP version ("More downloads") needs no installation.
 2. Open Core Temp and **leave it running**. You can minimize it.
