@@ -1,3 +1,5 @@
+<img src="docs/logo.png" width="96" alt="BrideTemp logo">
+
 # BrideTemp
 
 **Keeps a gaming laptop around 82 °C or below, without crushing your CPU in the middle of a game.**
@@ -17,7 +19,8 @@ BrideTemp is a small native Windows app written in Rust. It watches the CPU and 
 - **Your limits.** Set one limit for everything, or one for the CPU and another for the GPU ([settings](#settings-optional)).
 - **It learns.** After a spike, it stays below the clock that caused it, and only tries again about 10 minutes later.
 - **Hands off your game.** It only reads the size, style and type of the front window. It never opens, reads or changes the game process.
-- **Small.** One file of about 0.4 MB. No installer, no driver, no network access.
+- **English and French.** Switch with one click.
+- **Small.** One file of about 0.5 MB. No installer, no driver, no network access.
 
 ## Compatibility
 
@@ -63,11 +66,13 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 | **RAM / Battery** | Memory used, battery charge and wear |
 | **Last line** | Green: all good. It says *Game mode active* in game mode. Red: something to fix |
 
+**Language:** the app follows your Windows language, in French or English. Use the small **FR / EN** button at the top right to switch.
+
 ### 4. Play
 
 Start your game in **full screen** or **borderless**. Game mode turns on after 3 seconds and stays on for 15 seconds after you leave, so a quick Alt+Tab does not turn it off.
 
-Closing the window only hides it next to the clock. Double-click the shield icon to bring it back.
+Closing the window only hides it next to the clock. Double-click the BT icon to bring it back.
 
 ### 5. Start it with Windows (optional)
 
@@ -130,6 +135,7 @@ On my CPU, a 700 MHz cap leaves about a third of the speed it has without turbo.
 | `gpu.rs` | Reads the temperature through Windows, limits the clock with NVIDIA's NVML library |
 | `engine.rs` | One reading and one adjustment per second |
 | `ui.rs` | The Win32 window and the tray icon |
+| `lang.rs` | English and French |
 
 NVML runs in a separate helper process, so a slow driver never blocks the app. If BrideTemp is killed, the helper notices and gives the GPU its normal clocks back.
 

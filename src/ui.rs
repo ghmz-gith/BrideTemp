@@ -1,5 +1,5 @@
 //! Fenêtre Win32 et icône près de l'horloge. Tout tourne sur un seul thread.
-use crate::{autostart, config, engine::Engine};
+use crate::{autostart, config::{self, Config}, engine::Engine, lang::{self, tr}};
 use std::{cell::{Cell, RefCell}, mem::zeroed, ptr::{null, null_mut}};
 use windows_sys::Win32::{
     Foundation::*,
@@ -11,6 +11,7 @@ use windows_sys::Win32::{
 const ID_AUTO: usize = 1;
 const ID_QUIT: usize = 2;
 const ID_SHOW: usize = 3;
+const ID_LANG: usize = 4;
 const WM_TRAY: u32 = WM_APP;
 
 pub fn wide(s: &str) -> Vec<u16> {
@@ -39,6 +40,8 @@ struct Ui {
     window: HWND,
     labels: [HWND; 5], // CPU, GPU, SSD, RAM et batterie, état
     auto_start: HWND,
+    quit: HWND,
+    language: HWND,
     texts: RefCell<[String; 5]>,
     tip: RefCell<String>,
     has_error: Cell<bool>,
@@ -52,11 +55,41 @@ thread_local! {
     static UI: Cell<Option<&'static Ui>> = const { Cell::new(None) };
 }
 
+/// L'icône du programme (ressource n° 1), à la taille demandée ; le bouclier de Windows en secours.
+fn icon(size: SYSTEM_METRICS_INDEX) -> HICON {
+    unsafe {
+        let px = GetSystemMetrics(size);
+        let h = LoadImageW(GetModuleHandleW(null()), 1 as _, IMAGE_ICON, px, px, LR_SHARED);
+        if h.is_null() { LoadIconW(null_mut(), IDI_SHIELD) } else { h }
+    }
+}
+
 fn temp(t: Option<f64>) -> String {
     t.map_or("--".into(), |t| format!("{t:.0} °C"))
 }
 
+fn title(c: &Config) -> String {
+    if c.cpu_limit == c.gpu_limit {
+        format!("BrideTemp - {} {:.0} °C", tr("limit", "limite"), c.cpu_limit)
+    } else {
+        format!("BrideTemp - CPU {:.0} °C, GPU {:.0} °C", c.cpu_limit, c.gpu_limit)
+    }
+}
+
 impl Ui {
+    /// Textes fixes ; les autres sont refaits à chaque affichage.
+    fn translate(&self) {
+        let title = title(&self.engine.borrow().config);
+        for (h, text) in [
+            (self.window, title.as_str()),
+            (self.auto_start, tr("Start with Windows", "Démarrer avec Windows")),
+            (self.quit, tr("Stop throttling", "Arrêter le bridage")),
+            (self.language, tr("FR", "EN")), // la langue proposée
+        ] {
+            unsafe { SetWindowTextW(h, wide(text).as_ptr()) };
+        }
+    }
+
     fn tray(&self, action: NOTIFY_ICON_MESSAGE) {
         // SAFETY : structure d'entiers et de handles, zéro est valide ; szTip reste terminé par zéro.
         unsafe {
@@ -66,7 +99,7 @@ impl Ui {
             n.uID = 1;
             n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
             n.uCallbackMessage = WM_TRAY;
-            n.hIcon = LoadIconW(null_mut(), IDI_SHIELD);
+            n.hIcon = icon(SM_CXSMICON);
             for (dst, src) in n.szTip.iter_mut().take(127).zip(self.tip.borrow().encode_utf16()) {
                 *dst = src;
             }
@@ -83,27 +116,38 @@ impl Ui {
             let state = if !e.error.is_empty() {
                 e.error.clone()
             } else if self.read_only {
-                "Read-only: nothing is throttled.".into()
+                tr("Read-only: nothing is throttled.", "Lecture seule : rien n'est bridé.").into()
             } else if e.gaming() {
-                "Game mode active: turbo allowed while the PC stays cool.".into()
+                tr("Game mode active: turbo allowed while the PC stays cool.", "Mode jeu actif : turbo permis tant que le PC reste frais.").into()
             } else {
-                "Throttling active. Closing this window keeps it running near the clock.".into()
+                tr("Throttling active. Closing this window keeps it running near the clock.",
+                    "Bridage actif. Fermer la fenêtre la réduit près de l'horloge.").into()
             };
             // Pas de notification : la ligne passe simplement en rouge près du seuil du constructeur.
             self.ssd_hot.set(e.ssd.is_some_and(|s| s.temp >= s.warning - 3.0));
+            let (peak, allowed) = (tr("peak", "pic"), tr("Allowed frequency:", "Fréquence autorisée :"));
+            let colon = tr(":", " :"); // le français met une espace avant
             let texts = [
-                format!("CPU: {}   (peak {:.0} °C){}\nAllowed frequency: {} MHz", temp(e.cpu_temp), e.cpu_peak,
+                format!("CPU{colon} {}   ({peak} {:.0} °C){}\n{allowed} {} MHz", temp(e.cpu_temp), e.cpu_peak,
                     e.cpu_watts.map_or(String::new(), |w| format!("   {w:.0} W")), e.cpu.level),
                 if e.gpu_present {
-                    format!("GPU: {}   (peak {:.0} °C)\nAllowed frequency: {} MHz", temp(e.gpu_temp), e.gpu_peak, e.gpu.level)
+                    format!("GPU{colon} {}   ({peak} {:.0} °C)\n{allowed} {} MHz", temp(e.gpu_temp), e.gpu_peak, e.gpu.level)
                 } else {
-                    "GPU: no NVIDIA card\nOnly the CPU is throttled".into()
+                    tr("GPU: no NVIDIA card\nOnly the CPU is throttled", "GPU : aucune carte NVIDIA\nSeul le processeur est bridé").into()
                 },
-                e.ssd.map_or("SSD: temperature unavailable".into(), |s| {
-                    format!("SSD: {:.0} °C   (peak {:.0} °C)\nManufacturer warning: {:.0} °C", s.temp, e.ssd_peak, s.warning)
+                e.ssd.map_or(tr("SSD: temperature unavailable", "SSD : température non disponible").into(), |s| {
+                    format!("SSD{colon} {:.0} °C   ({peak} {:.0} °C)\n{} {:.0} °C", s.temp, e.ssd_peak,
+                        tr("Manufacturer warning:", "Alerte constructeur :"), s.warning)
                 }),
-                format!("RAM: {}\nBattery: {}",
-                    e.memory.map_or("--".into(), |(used, total)| format!("{used:.1} / {total:.0} GB used")),
+                format!("RAM{colon} {}\n{} {}",
+                    e.memory.map_or("--".into(), |(used, total)| {
+                        if lang::french() {
+                            format!("{used:.1} / {total:.0} Go utilisés").replace('.', ",")
+                        } else {
+                            format!("{used:.1} / {total:.0} GB used")
+                        }
+                    }),
+                    tr("Battery:", "Batterie :"),
                     e.battery.as_deref().unwrap_or("--")),
                 state,
             ];
@@ -141,7 +185,7 @@ impl Ui {
         if !autostart::set(on) {
             let previous = if on { BST_UNCHECKED } else { BST_CHECKED };
             unsafe { SendMessageW(self.auto_start, BM_SETCHECK, previous as usize, 0) };
-            message(self.window, "Unable to modify auto-start.");
+            message(self.window, tr("Unable to modify auto-start.", "Impossible de modifier le démarrage automatique."));
         }
     }
 
@@ -150,8 +194,8 @@ impl Ui {
             let mut p: POINT = zeroed();
             GetCursorPos(&mut p);
             let menu = CreatePopupMenu();
-            AppendMenuW(menu, MF_STRING, ID_SHOW, wide("Show").as_ptr());
-            AppendMenuW(menu, MF_STRING, ID_QUIT, wide("Stop throttling and quit").as_ptr());
+            AppendMenuW(menu, MF_STRING, ID_SHOW, wide(tr("Show", "Afficher")).as_ptr());
+            AppendMenuW(menu, MF_STRING, ID_QUIT, wide(tr("Stop throttling and quit", "Arrêter le bridage et quitter")).as_ptr());
             SetForegroundWindow(self.window);
             TrackPopupMenu(menu, TPM_RIGHTBUTTON, p.x, p.y, 0, self.window, null());
             DestroyMenu(menu);
@@ -189,6 +233,12 @@ impl Ui {
                     DestroyWindow(self.window);
                 },
                 ID_SHOW => self.show(),
+                ID_LANG => {
+                    lang::toggle();
+                    self.engine.borrow_mut().refresh_details(); // texte de la batterie
+                    self.translate();
+                    self.display();
+                }
                 _ => {}
             },
             WM_TRAY => match l as u32 {
@@ -234,7 +284,7 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
         wc.lpfnWndProc = Some(window_proc);
         wc.hInstance = instance;
         wc.lpszClassName = class.as_ptr();
-        wc.hIcon = LoadIconW(null_mut(), IDI_SHIELD);
+        wc.hIcon = icon(SM_CXICON);
         wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
         wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
         RegisterClassW(&wc);
@@ -245,11 +295,7 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
         AdjustWindowRect(&mut r, style, 0);
         let (width, height) = (r.right - r.left, r.bottom - r.top);
         let config = config::load();
-        let title = wide(&if config.cpu_limit == config.gpu_limit {
-            format!("BrideTemp - limit {:.0} °C", config.cpu_limit)
-        } else {
-            format!("BrideTemp - CPU {:.0} °C, GPU {:.0} °C", config.cpu_limit, config.gpu_limit)
-        });
+        let title = wide(&title(&config));
         let window = CreateWindowExW(
             WS_EX_COMPOSITED, class.as_ptr(), title.as_ptr(), style,
             (GetSystemMetrics(SM_CXSCREEN) - width) / 2, (GetSystemMetrics(SM_CYSCREEN) - height) / 2,
@@ -258,6 +304,7 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
         if window.is_null() {
             return 1;
         }
+        SendMessageW(window, WM_SETICON, ICON_SMALL as usize, icon(SM_CXSMICON) as isize);
         let font = CreateFontW(
             -s(14), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, CLEARTYPE_QUALITY as _, 0, wide("Segoe UI").as_ptr(),
         );
@@ -269,9 +316,10 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
             SendMessageW(c, WM_SETFONT, font as usize, 1);
             c
         };
-        let labels = [14, 66, 118, 170, 222].map(|y| child("STATIC", "", 0, [16, y, 410, 44], 0));
-        let auto_start = child("BUTTON", "Start with Windows", BS_AUTOCHECKBOX as u32 | WS_TABSTOP, [16, 262, 240, 26], ID_AUTO);
-        child("BUTTON", "Stop throttling", WS_TABSTOP, [266, 288, 160, 32], ID_QUIT);
+        let labels = [14, 66, 118, 170, 222].map(|y| child("STATIC", "", 0, [16, y, if y == 14 { 362 } else { 410 }, 44], 0));
+        let auto_start = child("BUTTON", "", BS_AUTOCHECKBOX as u32 | WS_TABSTOP, [16, 262, 240, 26], ID_AUTO);
+        let quit = child("BUTTON", "", WS_TABSTOP, [266, 288, 160, 32], ID_QUIT);
+        let language = child("BUTTON", "", WS_TABSTOP, [386, 10, 40, 26], ID_LANG);
         if autostart::enabled() {
             SendMessageW(auto_start, BM_SETCHECK, BST_CHECKED as usize, 0);
         }
@@ -281,6 +329,8 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
             window,
             labels,
             auto_start,
+            quit,
+            language,
             texts: Default::default(),
             tip: RefCell::new("BrideTemp".into()),
             has_error: Cell::new(false),
@@ -290,6 +340,7 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
             engine: RefCell::new(Engine::new(config, read_only)),
         }));
         UI.set(Some(ui));
+        ui.translate();
         ui.tray(NIM_ADD);
         ui.engine.borrow_mut().tick();
         ui.display();

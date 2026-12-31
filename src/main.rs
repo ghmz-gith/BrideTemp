@@ -9,6 +9,7 @@ mod engine;
 mod extras;
 mod game;
 mod gpu;
+mod lang;
 mod hardware_test;
 mod perf;
 mod regulator;
@@ -29,9 +30,13 @@ fn run(args: &[&str]) -> i32 {
         ["--gpu"] => return gpu::helper(),
         ["--gpu-max"] => return gpu::max_clock_code(),
         ["--test", file, "--lecture"] => return hardware_test::self_test(file, true).unwrap_or(1),
-        ["--lecture"] => return ui::run(false, true), // affiche sans rien modifier
+        ["--lecture"] => {
+            lang::load();
+            return ui::run(false, true);
+        } // affiche sans rien modifier
         _ => {}
     }
+    lang::load();
     // Une seule instance ; Windows libère le verrou à la fin du programme.
     let name = ui::wide("Local\\BrideTemp");
     let already = unsafe {
@@ -40,7 +45,7 @@ fn run(args: &[&str]) -> i32 {
     };
     if already {
         if !ui::show_existing() {
-            ui::message(null_mut(), "BrideTemp is already running (icon near the clock).");
+            ui::message(null_mut(), lang::tr("BrideTemp is already running (icon near the clock).", "BrideTemp est déjà lancé (icône près de l'horloge)."));
         }
         return 1;
     }

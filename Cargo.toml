@@ -1,6 +1,6 @@
 [package]
 name = "BrideTemp"
-version = "3.5.0"
+version = "3.6.0"
 edition = "2021"
 build = "build.rs"
 
@@ -9,6 +9,7 @@ windows-sys = { version = "0.61", features = [
     "Wdk_Graphics_Direct3D",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_System_IO",

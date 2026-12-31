@@ -1,5 +1,5 @@
 //! Boucle de contrôle : une lecture et un ajustement par seconde.
-use crate::{config::{self, Config}, cpu, extras::{self, SsdTemp}, game, gpu, regulator::{Range, Regulator}};
+use crate::{config::{self, Config}, cpu, extras::{self, SsdTemp}, game, gpu, lang::tr, regulator::{Range, Regulator}};
 use std::{fs::File, io::Write};
 
 const SSD_PERIOD: u32 = 10; // secondes : un SSD chauffe lentement
@@ -114,23 +114,23 @@ impl Engine {
 
         self.error.clear();
         if self.cpu_temp.is_none() {
-            self.error += "CPU sensor unreadable: prudent throttling. ";
+            self.error += tr("CPU sensor unreadable: prudent throttling. ", "Capteur CPU illisible : bridage prudent. ");
         }
         if self.gpu_present && self.gpu_temp.is_none() {
-            self.error += "NVIDIA GPU unreadable. ";
+            self.error += tr("NVIDIA GPU unreadable. ", "GPU NVIDIA illisible. ");
         }
         if self.read_only {
             return;
         }
         if let Err(rc) = self.cpu_limiter.apply(cpu_mhz) {
-            self.error += &format!("CPU throttling error {rc}. ");
+            self.error += &format!("{} {rc}. ", tr("CPU throttling: error", "Bridage CPU : erreur"));
         }
         if !self.gpu_present {
             return;
         }
         match self.gpu_limiter.apply(gpu_mhz, self.gpu.max) {
-            Err(gpu::NEED_ADMIN) => self.error += "GPU throttling: launch as administrator.",
-            Err(rc) => self.error += &format!("GPU throttling error {rc}."),
+            Err(gpu::NEED_ADMIN) => self.error += tr("GPU throttling: launch as administrator.", "Bridage GPU : lancer en administrateur."),
+            Err(rc) => self.error += &format!("{} {rc}.", tr("GPU throttling: error", "Bridage GPU : erreur")),
             Ok(()) => {}
         }
     }
