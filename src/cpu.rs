@@ -38,13 +38,53 @@ pub fn base_clock() -> i32 {
     if (500..=7000).contains(&mhz) { mhz as i32 } else { 2000 }
 }
 
-/// Turbo maximal annoncé par le processeur Intel (CPUID 16h), sinon une estimation.
-#[allow(unused_unsafe)] // selon la version de Rust, __cpuid est sûre ou non
+/// Turbo maximal : annoncé par le processeur, sinon noté par Windows au démarrage, sinon estimé.
+/// Trop bas, il coûte cher : arrivé à ce maximum, le plafond est retiré et la température bondit.
 pub fn turbo_clock(base: i32) -> i32 {
+    static TURBO: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    let known = |mhz: &i32| (base..=7000).contains(mhz);
+    *TURBO.get_or_init(|| Some(cpuid_turbo()).filter(known).or_else(|| logged_turbo().filter(known)).unwrap_or(base * 9 / 4))
+}
+
+/// Événement 55 du noyau, écrit à chaque démarrage pour chaque cœur. Le CPUID vaut 0 quand la virtualisation est active.
+fn logged_turbo() -> Option<i32> {
+    use windows_sys::Win32::System::EventLog::*;
+    let channel = crate::ui::wide("System");
+    let query = crate::ui::wide("*[System[Provider[@Name='Microsoft-Windows-Kernel-Processor-Power'] and EventID=55]]");
+    // SAFETY : les tailles transmises sont celles des tampons ; chaque handle reçu est fermé une fois.
+    unsafe {
+        let results = EvtQuery(0, channel.as_ptr(), query.as_ptr(), EvtQueryChannelPath | EvtQueryReverseDirection);
+        if results == 0 {
+            return None;
+        }
+        let (mut events, mut n) = ([0isize; 64], 0);
+        EvtNext(results, events.len() as u32, events.as_mut_ptr(), 2000, 0, &mut n);
+        let mut best = None;
+        for e in &events[..n as usize] {
+            let (mut b, mut used, mut count) = ([0u16; 4096], 0, 0);
+            if EvtRender(0, *e, EvtRenderEventXml, size_of_val(&b) as u32, b.as_mut_ptr().cast(), &mut used, &mut count) != 0 {
+                best = best.max(turbo_in_event(&crate::names::text(&b)));
+            }
+            EvtClose(*e);
+        }
+        EvtClose(results);
+        best
+    }
+}
+
+fn turbo_in_event(xml: &str) -> Option<i32> {
+    let value = |name: &str| -> Option<i32> {
+        let rest = &xml[xml.find(&format!("'{name}'>"))? + name.len() + 3..];
+        rest[..rest.find('<')?].parse().ok()
+    };
+    value("NominalFrequency")?.checked_mul(value("MaximumPerformancePercent")?).map(|v| v / 100)
+}
+
+#[allow(unused_unsafe)] // selon la version de Rust, __cpuid est sûre ou non
+fn cpuid_turbo() -> i32 {
     use std::arch::x86_64::__cpuid;
     // SAFETY : la feuille 16h n'est lue que si le processeur la déclare.
-    let mhz = unsafe { if __cpuid(0).eax >= 0x16 { (__cpuid(0x16).ebx & 0xFFFF) as i32 } else { 0 } };
-    if (base..=7000).contains(&mhz) { mhz } else { base * 3 / 2 }
+    unsafe { if __cpuid(0).eax >= 0x16 { (__cpuid(0x16).ebx & 0xFFFF) as i32 } else { 0 } }
 }
 
 // ---------------------------------------------------------------- Bridage
@@ -273,6 +313,14 @@ mod tests {
     fn sauvegarde_de_la_version_2_acceptee() {
         let v = parse("27fa6203-3987-4dcc-918d-748559d549ec 99 99 100 5\n")[0].1;
         assert_eq!(v, [99, 99, 100, 5, UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN]);
+    }
+
+    #[test]
+    fn turbo_lu_dans_l_evenement_de_windows() {
+        let xml = "<Data Name='NominalFrequency'>2304</Data><Data Name='MaximumPerformancePercent'>221</Data>";
+        assert_eq!(turbo_in_event(xml), Some(5091));
+        assert_eq!(turbo_in_event("<Data Name='NominalFrequency'>2304</Data>"), None);
+        assert_eq!(turbo_in_event("'NominalFrequency'>abc<"), None);
     }
 
     #[test]

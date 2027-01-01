@@ -16,14 +16,21 @@ const MAX_DOWN: f64 = 0.06;
 /// Baisse permise quand la limite sera atteinte dans quelques secondes.
 const FAST_DOWN: f64 = 0.3;
 const LOOK_AHEAD: f64 = 3.0;
+/// Une hausse d'une seule seconde est souvent une secousse du capteur : sous la moitié de la plage, freinage doux.
+const JOLT_DOWN: f64 = 0.03;
+/// Après une alerte, on reste un peu sous la fréquence en cause, pour ne pas faire du yoyo.
+const JOLT_BACK: f64 = 0.03;
 /// Après un dépassement, on reste sous la fréquence en cause, puis on la retente environ 10 min plus tard.
-/// Mesuré en jeu sur un i7-10875H : au-delà de 3,4 GHz, +20 °C en une seconde, que rien ne peut anticiper.
+/// Certains processeurs bondissent de 20 °C en une seconde au-delà d'une fréquence : rien ne peut l'anticiper.
 const STEP_BACK: f64 = 0.05;
 /// Des pics répétés ne doivent pas enfermer le jeu au plancher : la mémoire garde ce quart de la plage.
 const LEARNED_MIN: f64 = 0.25;
 /// Un pic de turbo dure 1 à 2 s. Il faut dépasser la limite plus longtemps pour passer sous le plancher.
 const SUSTAINED: u32 = 3;
 const FORGET: f64 = STEP_BACK / 600.0;
+/// Bien plus frais que la cible, le pic était passager (chargement d'une partie) : on l'oublie en 1 min.
+const COOL: f64 = 8.0;
+const FORGET_COOL: f64 = STEP_BACK / 60.0;
 
 /// Bornes du moment, en MHz : elles changent entre le bureau et le jeu.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,6 +52,7 @@ pub struct Regulator {
     last: Option<f64>,
     learned: f64,
     hot: u32,
+    rising: bool,
 }
 
 impl Regulator {
@@ -55,14 +63,15 @@ impl Regulator {
     }
 
     pub fn new(min: i32, max: i32, safe: i32, limit: f64) -> Self {
-        Self { level: max, max, min, safe: safe.clamp(min, max), limit, exact: max as f64, smooth: None, last: None, learned: max as f64, hot: 0 }
+        Self { level: max, max, min, safe: safe.clamp(min, max), limit, exact: max as f64, smooth: None, last: None, learned: max as f64, hot: 0, rising: false }
     }
 
     /// Un pas par seconde.
     pub fn update(&mut self, temp: Option<f64>, range: Range) -> i32 {
         let (min, max) = (self.min as f64, self.max as f64);
         let floor = (range.floor as f64).clamp(min, max);
-        self.learned = (self.learned + FORGET * (max - min)).min(max);
+        let cool = self.smooth.is_some_and(|t| t < self.limit - MARGIN - COOL);
+        self.learned = (self.learned + if cool { FORGET_COOL } else { FORGET } * (max - min)).min(max);
         // Au bureau le turbo est coupé : un pic n'y apprend rien sur la fréquence à éviter en jeu.
         let turbo = range.ceiling >= self.max;
         if turbo && temp.is_some_and(|t| t >= self.limit) && self.last.is_some_and(|t| t < self.limit) {
@@ -92,10 +101,21 @@ impl Regulator {
             // PC frais : une hausse de quelques degrés est normale. Freiner ici faisait saccader le jeu.
             change = change.max(0.0);
         }
+        let warned = std::mem::replace(&mut self.rising, predicted >= self.limit - 1.0);
         if t >= self.limit {
             change = change.min(-0.15).min(-(0.04 * (predicted - self.limit + 2.0)).min(FAST_DOWN));
-        } else if predicted >= self.limit - 1.0 {
-            change = change.min(-(0.04 * (predicted - self.limit + 2.0)).min(FAST_DOWN));
+        } else if self.rising {
+            let most = if warned || t >= self.limit - MARGIN {
+                FAST_DOWN
+            } else {
+                // Tout en haut de la plage, il y a de quoi couper fort sans que le jeu le sente.
+                let middle = (floor + max) * 0.5;
+                ((self.exact - middle) / (max - min)).clamp(JOLT_DOWN, FAST_DOWN)
+            };
+            change = change.min(-(0.04 * (predicted - self.limit + 2.0)).min(most));
+            if turbo && !warned {
+                self.learned = self.learned.min(self.exact - JOLT_BACK * (max - min)).max(floor + LEARNED_MIN * (max - floor));
+            }
         }
         if self.hot < SUSTAINED && self.exact >= floor {
             self.exact = (self.exact + change * (max - min)).clamp(floor, ceiling);
@@ -344,6 +364,60 @@ mod tests {
             }
         }
         println!("baisses de 200 MHz ou plus : {drops}, dont {cool_drops} sous 75 °C, moyenne : {} MHz, minimum : {low} MHz", sum / n.max(1));
+    }
+
+    /// Rejoue la charge d'une vraie partie (version 3.6) avec l'ancien turbo supposé, puis avec le vrai.
+    /// Modèle simplifié : la chaleur au-dessus de 45 °C suit la fréquence à la puissance 2,5.
+    #[test]
+    #[ignore = "demande un journal enregistré en jeu"]
+    fn simule_une_partie() {
+        const GUESS: i32 = 3456; // ce que croyait la 3.6
+        const FREE: f64 = 4300.0; // fréquence mesurée sans plafond
+        let text = std::fs::read_to_string(std::env::var("BRIDETEMP_JOURNAL").unwrap()).unwrap();
+        let heat = |mhz: i32, max: i32| (if mhz >= max { FREE } else { (mhz as f64).min(FREE) } / 3300.0).powf(2.5);
+        let rows: Vec<Vec<f64>> = text.lines().skip(1).map(|l| l.split(',').map(|v| v.parse().unwrap_or(0.0)).collect()).collect();
+        // Charge de chaque seconde : la température suit le plafond de la seconde précédente.
+        // Juste après une forte baisse, la chaleur restante fausse le calcul : on garde la charge d'avant.
+        let (mut loads, mut wait, mut known) = (vec![], 0, 20.0);
+        for w in rows.windows(2).filter(|w| w[1][5] == 1.0) {
+            wait = if w[0][2] - w[1][2] >= 200.0 { 10 } else { wait - 1 };
+            if wait <= 0 {
+                known = (w[1][1] - 45.0) / heat(w[0][2] as i32, GUESS);
+            }
+            loads.push(known);
+        }
+        for max in [GUESS, 5091] {
+            let range = Range { floor: 1843, ceiling: max };
+            let mut r = Regulator::new(806, max, 1382, LIMIT);
+            r.update(Some(55.0), Range { floor: 1152, ceiling: 2304 });
+            let run: Vec<(f64, i32, f64)> = loads.iter().map(|load| {
+                let t = (45.0 + load * heat(r.level, max)).min(95.0);
+                let real = if r.level >= max { FREE } else { (r.level as f64).min(FREE) };
+                (t, r.update(Some(t), range), real)
+            }).skip(180).collect();
+            if let Ok(f) = std::env::var("BRIDETEMP_SORTIE") {
+                std::fs::write(format!("{f}-{max}.csv"), run.iter().map(|x| format!("{:.1},{}\n", x.0, x.1)).collect::<String>()).unwrap();
+            }
+            let n = run.len() as f64;
+            println!("turbo {max} : {:.1} °C en moyenne, {:.1} au plus, {} s à 82 °C ou plus, {:.0} MHz, {} baisses de 200 MHz ou plus",
+                run.iter().map(|x| x.0).sum::<f64>() / n, run.iter().map(|x| x.0).fold(0.0, f64::max),
+                run.iter().filter(|x| x.0 >= LIMIT).count(), run.iter().map(|x| x.2).sum::<f64>() / n,
+                run.windows(2).filter(|w| w[0].1 - w[1].1 >= 200).count());
+        }
+    }
+
+    #[test]
+    fn un_pic_au_chargement_ne_bride_pas_toute_la_partie() {
+        // Mesuré avec la 3.6 : un pic au chargement, puis 13 MHz de plus par minute, à 66 °C.
+        let mut r = cpu();
+        r.update(Some(55.0), DESKTOP);
+        for t in [70.0, 84.0, 88.0, 76.0] {
+            r.update(Some(t), GAME);
+        }
+        for _ in 0..300 {
+            r.update(Some(66.0), GAME);
+        }
+        assert!(r.level > 3500, "{}", r.level);
     }
 
     #[test]

@@ -1,10 +1,23 @@
 //! Boucle de contrôle : une lecture et un ajustement par seconde.
 use crate::{config::{self, Config}, core_temp, cpu, extras::{self, SsdTemp}, game, gpu, lang::tr, names, regulator::{Range, Regulator}};
-use std::{fs::File, io::Write};
+use std::{collections::VecDeque, fs::File, io::Write};
 
 const SSD_PERIOD: u32 = 10; // secondes : un SSD chauffe lentement
 
+/// Secondes gardées pour le graphique.
+pub const HISTORY: usize = 300;
+
+/// Une seconde de mesures ; NaN si la valeur est inconnue.
+#[derive(Clone, Copy)]
+pub struct Sample {
+    pub cpu_temp: f32,
+    pub gpu_temp: f32,
+    pub cpu_mhz: f32,
+    pub gpu_mhz: f32,
+}
+
 pub struct Engine {
+    pub history: VecDeque<Sample>,
     cpu_sensor: cpu::Sensor,
     gpu_sensor: gpu::Sensor,
     cpu_limiter: cpu::Limiter,
@@ -44,6 +57,7 @@ impl Engine {
         let (cpu_limit, gpu_limit) = (config.cpu_limit, config.gpu_limit);
         let log = config.log.then(open_log).flatten();
         Self {
+            history: VecDeque::with_capacity(HISTORY),
             detector: game::Detector::default(),
             log,
             base,
@@ -129,6 +143,7 @@ impl Engine {
         let cpu_mhz = self.cpu.update(self.cpu_temp, cpu_range);
         let gpu_mhz = self.gpu.update(self.gpu_temp, gpu_range);
         self.write_log();
+        self.remember();
 
         self.error.clear();
         if self.cpu_temp.is_none() {
@@ -151,6 +166,19 @@ impl Engine {
             Err(rc) => self.error += &format!("{} {rc}.", tr("GPU throttling: error", "Bridage GPU : erreur")),
             Ok(()) => {}
         }
+    }
+
+    fn remember(&mut self) {
+        if self.history.len() == HISTORY {
+            self.history.pop_front();
+        }
+        let value = |t: Option<f64>| t.map_or(f32::NAN, |t| t as f32);
+        self.history.push_back(Sample {
+            cpu_temp: value(self.cpu_temp),
+            gpu_temp: value(self.gpu_temp),
+            cpu_mhz: self.cpu.level as f32,
+            gpu_mhz: if self.gpu_present { self.gpu.level as f32 } else { f32::NAN },
+        });
     }
 
     fn write_log(&mut self) {

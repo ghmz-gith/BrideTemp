@@ -27,6 +27,9 @@ pub fn self_test(path: &str, read_only: bool) -> std::io::Result<i32> {
     };
     let (t, c) = (cpu::Sensor::new().read(), core_temp::read());
     check(t.or(c).is_some(), "CPU sensor", format!("Windows {t:.1?}, Core Temp {c:.1?}"))?;
+    let base = cpu::base_clock();
+    let turbo = cpu::turbo_clock(base);
+    check(turbo > base, "CPU clock", format!("base {base} MHz, turbo {turbo} MHz"))?;
     let t = gpu::Sensor::new().read();
     check(t.is_some(), "GPU sensor", format!("{t:.1?}"))?;
     let t = extras::Ssd::new().read();

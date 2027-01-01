@@ -10,6 +10,7 @@ mod engine;
 mod extras;
 mod game;
 mod gpu;
+mod graph;
 mod lang;
 mod names;
 mod hardware_test;

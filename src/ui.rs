@@ -1,5 +1,5 @@
 //! Fenêtre Win32 et icône près de l'horloge. Tout tourne sur un seul thread.
-use crate::{autostart, config::{self, Config}, engine::Engine, lang::{self, tr}};
+use crate::{autostart, config::{self, Config}, engine::Engine, graph, lang::{self, tr}};
 use std::{cell::{Cell, RefCell}, mem::zeroed, ptr::{null, null_mut}};
 use windows_sys::Win32::{
     Foundation::*,
@@ -14,6 +14,7 @@ const ID_SHOW: usize = 3;
 const ID_LANG: usize = 4;
 const ID_HELP: usize = 5;
 const ID_LIMIT: usize = 6;
+const SS_OWNERDRAW: u32 = 0xD; // idem
 const SS_NOPREFIX: u32 = 0x80; // absente de windows-sys
 const WM_TRAY: u32 = WM_APP;
 
@@ -48,6 +49,9 @@ struct Ui {
     help: HWND,
     limits: [HWND; 2], // listes de choix : CPU, GPU
     language: HWND,
+    graph: HWND,
+    font: HFONT,
+    dpi: i32,
     texts: RefCell<[String; 5]>,
     name_texts: RefCell<[String; 4]>,
     tip: RefCell<String>,
@@ -190,6 +194,7 @@ impl Ui {
             (texts, e.names(), format!("BrideTemp - CPU {}, GPU {}, SSD {}", temp(e.cpu_temp), temp(e.gpu_temp), temp(e.ssd.map(|s| s.temp))))
         };
         if self.visible() {
+            unsafe { InvalidateRect(self.graph, null(), 0) };
             let old = self.texts.replace(texts.clone());
             for i in 0..texts.len() {
                 if old[i] != texts[i] {
@@ -267,6 +272,14 @@ impl Ui {
                     }
                 }
                 self.display();
+            }
+            WM_DRAWITEM => {
+                // SAFETY : pour ce message, Windows transmet toujours une DRAWITEMSTRUCT valide.
+                let d = unsafe { &*(l as *const DRAWITEMSTRUCT) };
+                if let (true, Ok(e)) = (d.hwndItem == self.graph, self.engine.try_borrow()) {
+                    graph::draw(d, &e, self.font, |v| v * self.dpi / 96);
+                }
+                return Some(1);
             }
             WM_CTLCOLORSTATIC => unsafe {
                 SetBkMode(w as HDC, TRANSPARENT as _);
@@ -351,7 +364,7 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
 
         // WS_CLIPCHILDREN : sans lui, le fond efface par moments les textes et les boutons.
         let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-        let mut r = RECT { left: 0, top: 0, right: s(440), bottom: s(400) };
+        let mut r = RECT { left: 0, top: 0, right: s(440), bottom: s(530) };
         AdjustWindowRect(&mut r, style, 0);
         let (width, height) = (r.right - r.left, r.bottom - r.top);
         let config = config::load();
@@ -376,7 +389,7 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
             SendMessageW(c, WM_SETFONT, font as usize, 1);
             c
         };
-        let labels = [14, 84, 154, 224, 292].map(|y| child("STATIC", "", 0, [16, y, if y < 150 { 300 } else { 410 }, 40], 0));
+        let labels = [14, 84, 154, 224, 424].map(|y| child("STATIC", "", 0, [16, y, if y < 150 { 300 } else { 410 }, 40], 0));
         // SS_NOPREFIX : un « & » dans un nom reste un « & ».
         let names = [54, 124, 194, 264].map(|y| child("STATIC", "", SS_NOPREFIX, [16, y, if y < 190 { 300 } else { 410 }, 20], 0));
         let limits = [(44, config.cpu_limit), (102, config.gpu_limit)].map(|(y, limit)| {
@@ -388,9 +401,13 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
             SendMessageW(list, CB_SETCURSEL, (limit.round() as i32 - config::MIN) as usize, 0);
             list
         });
-        let auto_start = child("BUTTON", "", BS_AUTOCHECKBOX as u32 | WS_TABSTOP, [16, 330, 240, 26], ID_AUTO);
-        let quit = child("BUTTON", "", WS_TABSTOP, [266, 356, 160, 32], ID_QUIT);
-        let help = child("BUTTON", "", WS_TABSTOP, [16, 356, 160, 32], ID_HELP);
+        let graph = child("STATIC", "", SS_OWNERDRAW, [16, 294, 410, 122], 0);
+        let small = CreateFontW(
+            -s(12), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, CLEARTYPE_QUALITY as _, 0, wide("Segoe UI").as_ptr(),
+        );
+        let auto_start = child("BUTTON", "", BS_AUTOCHECKBOX as u32 | WS_TABSTOP, [16, 460, 240, 26], ID_AUTO);
+        let quit = child("BUTTON", "", WS_TABSTOP, [266, 486, 160, 32], ID_QUIT);
+        let help = child("BUTTON", "", WS_TABSTOP, [16, 486, 160, 32], ID_HELP);
         let language = child("BUTTON", "", WS_TABSTOP, [386, 10, 40, 26], ID_LANG);
         if autostart::enabled() {
             SendMessageW(auto_start, BM_SETCHECK, BST_CHECKED as usize, 0);
@@ -406,6 +423,9 @@ pub fn run(hidden: bool, read_only: bool) -> i32 {
             help,
             limits,
             language,
+            graph,
+            font: small,
+            dpi,
             texts: Default::default(),
             name_texts: Default::default(),
             tip: RefCell::new("BrideTemp".into()),
