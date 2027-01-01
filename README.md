@@ -42,34 +42,35 @@ Only League of Legends has been measured so far. The other uses rely on the same
 - **Automatic game mode.** When a full-screen app is in front, CPU turbo is allowed as long as the CPU is cool enough, and the clocks get a higher floor.
 - **The limit comes first.** At the limit (82 °C by default) it keeps lowering the clocks, even below the game floor. Turbo can still cause spikes of a second or two above the limit.
 - **Your limits.** Set one limit for everything, or one for the CPU and another for the GPU, right in the window.
-- **It learns.** After a spike, it stays below the clock that caused it, and only tries again about 10 minutes later.
+- **It learns.** After a spike, it stays below the clock that caused it. It tries again after about 1 minute if the CPU is cool, or 10 minutes if it is still warm.
 - **Hands off your game.** It only reads the size, style and type of the front window. It never opens, reads or changes the game process.
+- **Live graph.** The last 5 minutes of temperatures and allowed clocks, right in the window.
 - **English and French.** Switch with one click.
 - **Very light on memory.** It is written in Rust, which compiles to native code with no heavy runtime and no built-in browser. Measured with the window open: **about 3 MB of private memory** (about 20 MB with the Windows files it shares with other apps) and less than 0.1 % of the CPU. When it limits an NVIDIA card, a small helper adds about 20 MB, because of the NVIDIA library.
 - **Small.** One file of about 0.5 MB. No installer, no driver, no network access.
 
 ## Measured in a real game
 
-League of Legends against bots, same champion, maximum graphics, no frame rate cap, on the laptop below. The first 3 minutes are left out, then about 14 minutes are counted.
+League of Legends against bots, same champion, maximum graphics, no frame rate cap, on the laptop below. The first 3 minutes are left out, then 14 minutes are counted without BrideTemp and 19 minutes with it.
 
-| | Without BrideTemp | With BrideTemp 3.6.0 |
+| | Without BrideTemp | With BrideTemp 3.11.0 |
 |---|---|---|
-| **Average CPU temperature** | 94.5 °C | **66 °C** |
-| **Highest CPU temperature** | 95.1 °C | 87.1 °C (1 second above 82 °C) |
-| **Average GPU temperature** | 59 °C | **48.6 °C** |
+| **Average CPU temperature** | 94.5 °C | **67.9 °C** |
+| **Highest CPU temperature** | 95.1 °C | **79.1 °C** |
+| **Time at 82 °C or more** | The whole game | **0 seconds** |
+| **Average GPU temperature** | 59 °C | **49.3 °C** |
 | **Average frame rate** | **188 FPS** | 144 FPS |
-| **1 % low** | **118 FPS** | 81 FPS |
+| **1 % low** | **118 FPS** | 85 FPS |
+| **Slowest frame** | **16 ms** | 27 ms |
 | **Frames slower than 50 ms** | 0 | 0 |
 
 ![CPU temperature with and without BrideTemp](docs/temperature.svg)
-
-The few blue spikes are turbo bursts. BrideTemp brings each one back down right away.
 
 ![Frame rate with and without BrideTemp](docs/fps.svg)
 
 **Check it yourself:** the [second-by-second data](docs/data/league-of-legends.csv) is in the repository.
 
-So it costs about a quarter of the frame rate, for a CPU about 28 °C cooler. This is one game of each, on one laptop: expect different numbers on yours. Later versions use the same throttling logic.
+So it costs about a quarter of the frame rate, for a CPU about 27 °C cooler. This is one game of each, on one laptop: expect different numbers on yours. Version 3.6.0 gave the same frame rate, but with spikes up to 87 °C.
 
 ## Compatibility
 
@@ -117,6 +118,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 | **SSD** | Temperature and the maker's warning threshold. Watched only, never throttled |
 | **RAM / Battery** | Memory used, battery charge and wear |
 | **Grey lines** | The exact model of your CPU, GPU, SSD, memory and battery |
+| **Graphs** | The last 5 minutes: temperatures on the left, allowed clocks on the right |
 | **Last line** | Green: all good. It says *Game mode active* in game mode. Red: something to fix |
 
 **Language:** the app follows your Windows language, in French or English. Use the small **FR / EN** button at the top right to switch.
@@ -214,6 +216,7 @@ On my CPU, a 700 MHz cap leaves about a third of the speed it has without turbo.
 | `gpu.rs` | Reads the temperature through Windows, limits the clock with NVIDIA's NVML library |
 | `engine.rs` | One reading and one adjustment per second |
 | `ui.rs` | The Win32 window and the tray icon |
+| `graph.rs` | Draws the two live graphs |
 | `lang.rs` | English and French |
 | `core_temp.rs` | Reads the CPU temperature from Core Temp when Windows has none |
 | `names.rs` | Reads the names of the CPU and the memory |
@@ -257,7 +260,8 @@ I will carefully study **every pull request**, to make sure the tool stays safe 
 ## Limits
 
 - Tested on a single laptop. The simulations in the tests are simplified.
-- Only one game was measured with and without the app. Early versions 3.0.0 and 3.3.0 stuttered in the same game (92 to 119 FPS, 6 to 10 slow frames per minute). Use 3.6.0 or later.
+- Only one game was measured with and without the app. Early versions 3.0.0 and 3.3.0 stuttered in the same game (92 to 119 FPS, 6 to 10 slow frames per minute). Use 3.11.0 or later.
+- Short spikes are still possible, above all on the desktop. The "peak 89 °C" in the screenshot above lasted one second, a minute before the game.
 - Anti-cheat vendors have not reviewed it. Use it at your own risk.
 
 ## License
